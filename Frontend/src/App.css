@@ -265,7 +265,6 @@
 
 .dsa-visualization-grid .data-structure-container {
   border-top: 0;
-  grid-column: 1 / -1;
 }
 
 .dsa-visualization-grid .data-structure-container + .data-structure-container {
@@ -283,6 +282,19 @@
 .data-structure-heading span {
   color: #9297a8;
   font-size: 11px;
+}
+
+.data-structure-heading .demo-badge {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: #f0edff;
+  color: #6747c7;
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  vertical-align: middle;
 }
 
 .stack-container {

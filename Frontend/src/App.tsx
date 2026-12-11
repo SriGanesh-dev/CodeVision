@@ -509,24 +509,19 @@ function App() {
               )}
 
               {/* Render the active stack or queue snapshot from the execution step. */}
-              {(activeExecution?.dataStructure?.type === 'stack' ||
-                activeExecution?.dataStructure?.type === 'queue') && (
-                <div className="dsa-visualization-grid">
-                  {activeExecution.dataStructure.type === 'stack' && (
-                    <StackVisualization
-                      values={activeExecution.dataStructure.values}
-                      activeIndex={activeExecution.dataStructure.activeIndex}
-                    />
-                  )}
+              <div className="dsa-visualization-grid">
+                <StackVisualization
+                  values={[10, 20, 30]}
+                  activeIndex={arrayData?.activeIndex ?? -1}
+                  demo
+                />
 
-                  {activeExecution.dataStructure.type === 'queue' && (
-                    <QueueVisualization
-                      values={activeExecution.dataStructure.values}
-                      activeIndex={activeExecution.dataStructure.activeIndex}
-                    />
-                  )}
-                </div>
-              )}
+                <QueueVisualization
+                  values={[10, 20, 30]}
+                  activeIndex={arrayData?.activeIndex ?? -1}
+                  demo
+                />
+              </div>
 
               {/* Execution controls */}
               <div className="timeline">

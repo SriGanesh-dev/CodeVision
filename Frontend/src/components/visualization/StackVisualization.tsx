@@ -2,16 +2,20 @@
 interface StackVisualizationProps {
   values: number[];
   activeIndex?: number;
+  demo?: boolean;
 }
 
 function StackVisualization({
   values,
   activeIndex = -1,
+  demo = false,
 }: StackVisualizationProps) {
   return (
     <div className="data-structure-container">
       <div className="data-structure-heading">
-        <strong>Stack</strong>
+        <strong>
+          Stack {demo && <span className="demo-badge">Demo</span>}
+        </strong>
         <span>LIFO · Last In, First Out</span>
       </div>
 

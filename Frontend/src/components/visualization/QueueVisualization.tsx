@@ -2,16 +2,20 @@
 interface QueueVisualizationProps {
   values: number[];
   activeIndex?: number;
+  demo?: boolean;
 }
 
 function QueueVisualization({
   values,
   activeIndex = -1,
+  demo = false,
 }: QueueVisualizationProps) {
   return (
     <div className="data-structure-container">
       <div className="data-structure-heading">
-        <strong>Queue</strong>
+        <strong>
+          Queue {demo && <span className="demo-badge">Demo</span>}
+        </strong>
         <span>FIFO · First In, First Out</span>
       </div>
 
