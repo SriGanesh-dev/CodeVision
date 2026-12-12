@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ExecutionEvent } from './eventBuilder.js';
+import type { ExecutionEvent } from '../eventBuilder.js';
 
 const TRACE_PREFIX = '@@VISUALIZE_TRACE:';
 

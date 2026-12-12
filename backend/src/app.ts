@@ -1,5 +1,5 @@
 import express from 'express';
-import { analyzeCode } from './codeAnalyzer.js';
+import { buildStaticTrace } from './tracing/traceService.js';
 
 const app = express();
 
@@ -18,16 +18,24 @@ app.post('/api/trace', (req, res) => {
       res.status(400).json({ error: 'code must be a string' });
       return;
     }
-    if (req.body?.language && req.body.language !== 'python') {
-      res.status(400).json({ error: 'Only Python tracing is currently supported' });
+    if (
+      req.body?.language &&
+      req.body.language !== 'python' &&
+      req.body.language !== 'java' &&
+      req.body.language !== 'c'
+    ) {
+      res.status(400).json({ error: 'Only Python, Java, and C tracing are currently supported' });
       return;
     }
 
-    res.json({
-      language: 'python',
-      analysisMode: 'static',
-      events: analyzeCode(req.body.code, 'python'),
-    });
+    const language =
+      req.body?.language === 'java'
+        ? 'java'
+        : req.body?.language === 'c'
+          ? 'c'
+          : 'python';
+    const trace = buildStaticTrace(req.body.code, language, req.body?.executionId);
+    res.status(trace.status === 'error' ? 400 : 200).json(trace);
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Invalid trace request';
     const status = error instanceof RangeError ? 413 : 400;

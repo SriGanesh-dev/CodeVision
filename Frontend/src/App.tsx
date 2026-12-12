@@ -12,6 +12,128 @@ import QueueVisualization from './components/visualization/QueueVisualization';
 
 import './App.css';
 
+interface TraceRuntimeValue {
+  type?: 'array' | 'object' | 'reference' | 'special';
+  items?: TraceRuntimeValue[];
+  properties?: Record<string, TraceRuntimeValue>;
+  value?: string;
+}
+
+interface TraceEvent {
+  step: number;
+  source: { line: number } | null;
+  eventType: string;
+  data: Record<string, unknown>;
+}
+
+function runtimeValueToDisplay(value: unknown): string | number | boolean | null {
+  if (
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean' ||
+    value === null
+  ) {
+    return value;
+  }
+  if (typeof value === 'object' && value !== null) {
+    const runtimeValue = value as TraceRuntimeValue;
+    if (runtimeValue.type === 'array') {
+      return JSON.stringify(
+        (runtimeValue.items ?? []).map((item) => runtimeValueToDisplay(item)),
+      );
+    }
+    if (runtimeValue.type === 'object') {
+      return JSON.stringify(runtimeValue.properties ?? {});
+    }
+    if (runtimeValue.type === 'special') {
+      return runtimeValue.value ?? 'undefined';
+    }
+  }
+  return String(value);
+}
+
+function runtimeValueType(value: unknown): string {
+  if (typeof value === 'number') return 'number';
+  if (typeof value === 'boolean') return 'boolean';
+  if (typeof value === 'string') return 'string';
+  if (value === null) return 'null';
+  if (typeof value === 'object' && value !== null) {
+    const runtimeValue = value as TraceRuntimeValue;
+    if (runtimeValue.type === 'array') return 'array';
+    if (runtimeValue.type === 'object') return 'object';
+  }
+  return 'unknown';
+}
+
+function convertTraceEvents(events: TraceEvent[]): ExecutionStep[] {
+  const variables = new Map<string, { name: string; value: string | number | boolean | null; type: string }>();
+  const steps: ExecutionStep[] = [];
+  let output = '';
+
+  for (const event of events) {
+    if (event.eventType === 'variable_declared' || event.eventType === 'variable_updated') {
+      const variable = (event.data.variable as {
+        name: string;
+        value: unknown;
+      } | undefined);
+      if (!variable) continue;
+      variables.set(variable.name, {
+        name: variable.name,
+        value: runtimeValueToDisplay(variable.value),
+        type: runtimeValueType(variable.value),
+      });
+
+      if (event.source?.line) {
+        const existing = steps.find((step) => step.line === event.source?.line);
+        if (existing) existing.variables = Array.from(variables.values());
+      }
+    }
+
+    if (event.eventType === 'output') {
+      const text = typeof event.data.text === 'string' ? event.data.text : '';
+      output = `${output}${text}`;
+      if (steps.length > 0) steps[steps.length - 1]!.output = output;
+    }
+
+    if (event.eventType === 'line_executed') {
+      const line = event.source?.line;
+      if (!line) continue;
+      const code = typeof event.data.code === 'string' ? event.data.code : '';
+      let dataStructure: ExecutionStep['dataStructure'];
+      const activeArray = Array.from(variables.values()).find(
+        (variable) => variable.type === 'array',
+      );
+      if (activeArray) {
+        try {
+          const parsedValues = JSON.parse(String(activeArray.value));
+          if (Array.isArray(parsedValues)) {
+            dataStructure = {
+              type: 'array',
+              name: activeArray.name,
+              values: parsedValues.filter(
+                (value): value is number => typeof value === 'number',
+              ),
+              activeIndex: -1,
+              operation: code,
+            };
+          }
+        } catch {
+          // Ignore values that cannot be represented as an array snapshot.
+        }
+      }
+      steps.push({
+        step: steps.length + 1,
+        line,
+        variables: Array.from(variables.values()),
+        output,
+        ...(dataStructure ? { dataStructure } : {}),
+      });
+    }
+  }
+
+  return steps;
+}
+
 // Sample execution data for testing.
 // These steps simulate the execution of a Python program.
 
@@ -216,9 +338,31 @@ function App() {
   };
 
   // Run sample execution
-  const handleRun = () => {
-    setSteps(sampleSteps);
-    setStatus('paused');
+  const handleRun = async () => {
+    setStatus('running');
+    try {
+      const response = await fetch('/api/trace', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code,
+          language: language.toLowerCase(),
+        }),
+      });
+      const payload = await response.json() as {
+        events?: TraceEvent[];
+        error?: string;
+      };
+      if (!response.ok) {
+        throw new Error(payload.error ?? 'Failed to trace code');
+      }
+      const tracedSteps = convertTraceEvents(payload.events ?? []);
+      setSteps(tracedSteps.length > 0 ? tracedSteps : sampleSteps);
+      setStatus(tracedSteps.length > 0 ? 'paused' : 'idle');
+    } catch (error) {
+      setStatus('error');
+      window.alert(error instanceof Error ? error.message : 'Failed to trace code');
+    }
   };
 
   // Reset execution
@@ -358,7 +502,15 @@ function App() {
               <select
                 value={language}
                 onChange={(event) => {
-                  setLanguage(event.target.value);
+                  const nextLanguage = event.target.value;
+                  setLanguage(nextLanguage);
+                  setCode(
+                    nextLanguage === 'Java'
+                      ? 'public class Main {\n    public static void main(String[] args) {\n        int total = 0;\n        for (int i = 1; i <= 3; i++) {\n            total += i;\n        }\n        System.out.println(total);\n    }\n}'
+                      : nextLanguage === 'C'
+                        ? 'int main() {\n    int total = 0;\n    for (int i = 0; i < 3; i++) {\n        total += i;\n    }\n    printf("%d\\n", total);\n    return 0;\n}'
+                        : 'numbers = [10, 20, 30]\ntotal = 0\n\nfor n in numbers:\n    total += n\n\nprint(total)',
+                  );
                   resetExecution();
                 }}
               >
