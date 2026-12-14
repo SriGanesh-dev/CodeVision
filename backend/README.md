@@ -1,8 +1,14 @@
-# Developer 2: Static Code Analysis and Trace Engine
 
-The Developer 2 module provides language-independent static trace event generation without starting or modifying the Docker execution engine.
 
-## Input
+The tracing API returns execution events for Python, Java, and C. Python runs inside the isolated Docker runner and produces runtime snapshots. Java and C use static analysis, so their values and data-structure operations are estimates.
+
+Build the Python runner image before using Python tracing:
+
+```powershell
+docker build -f Dockerfile.python -t visualize-python .
+```
+
+
 
 Send a JSON POST request to `/api/trace`:
 
@@ -15,19 +21,19 @@ Send a JSON POST request to `/api/trace`:
 ```
 
 - `code`: required string, maximum 100,000 characters.
-- `language`: `python`, `java`, or `c`. Static analysis and trace event conversion are available for all three languages.
+- `language`: `python`, `java`, or `c`. Python uses runtime tracing; Java and C use static analysis.
 - `executionId`: optional string. A UUID is generated when omitted.
 
 ## Output
 
-The response contains a `status`, `language`, `analysisMode`, JSON-serializable `events`, collected estimated `output`, and `error`.
+The response contains a `status`, `language`, `analysisMode`, JSON-serializable `events`, `output`, and `error`. Python values are observed at runtime; Java and C values are estimates.
 
 ```json
 {
   "executionId": "e457...",
   "status": "completed",
   "language": "python",
-  "analysisMode": "static",
+  "analysisMode": "runtime",
   "events": [
     {
       "schemaVersion": "1.0",
@@ -54,8 +60,7 @@ The response contains a `status`, `language`, `analysisMode`, JSON-serializable 
         "variable": {
           "name": "c",
           "value": 30,
-          "scopeId": "<module>",
-          "estimated": true
+          "scopeId": "<module>"
         }
       }
     },
@@ -81,10 +86,11 @@ The response contains a `status`, `language`, `analysisMode`, JSON-serializable 
 All Developer 2 tracing modules are separated below `backend/src/tracing/`:
 
 - `codeAnalyzer.ts`: Python AST plus Java and C static source routing.
-- `python/pythonTracer.ts`: Python runtime tracer prototype.
+- `python/pythonTracer.ts`: Python runtime tracer instrumentation.
 - `java/javaTracer.ts`: Java static source analysis and runtime tracer integration interface.
 - `c/cTracer.ts`: C static source analysis and runtime tracer integration interface.
 - `traceService.ts`: reusable trace orchestration independent of Express and Docker.
+- `runtimeTraceService.ts`: Python runtime trace orchestration through the Docker runner.
 - `eventBuilder.ts`: shared event interfaces and static event construction.
 - `index.ts`: reusable exports for the complete tracing module.
 

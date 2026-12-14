@@ -3,6 +3,24 @@ export interface Variable {
   name: string;
   value: string | number | boolean | null;
   type: string;
+  scopeId?: string;
+}
+
+export type StructureValue = string | number | boolean | null;
+
+export interface DataStructureSnapshot {
+  name: string;
+  values: StructureValue[];
+  operation: string;
+  estimated: boolean;
+  detected: boolean;
+}
+
+export interface DataStructureSnapshots {
+  arrays: DataStructureSnapshot[];
+  stacks: DataStructureSnapshot[];
+  queues: DataStructureSnapshot[];
+  linkedLists: DataStructureSnapshot[];
 }
 
 export interface ExecutionStep {
@@ -10,15 +28,7 @@ export interface ExecutionStep {
   line: number;
   variables: Variable[];
   output?: string;
-
-  // Optional DSA information
-  dataStructure?: {
-    type: 'array' | 'stack' | 'queue' | 'linked-list';
-    name: string;
-    values: number[];
-    activeIndex: number;
-    operation?: string;
-  };
+  dataStructures: DataStructureSnapshots;
 }
 
 export type ExecutionStatus =

@@ -16,11 +16,13 @@ export interface ParsedPythonTrace {
 const TRACE_RUNNER = String.raw`
 import ast
 import base64
+import collections
 import contextlib
 import json
 import math
 import sys
 import time
+import types
 import traceback
 
 TRACE_ID = __TRACE_ID__
@@ -51,6 +53,12 @@ def encode_value(value, seen=None, depth=0):
         seen = {}
     if value is None or isinstance(value, (str, bool, int)):
         return value
+    if isinstance(value, type):
+        return {"type": "special", "value": "<class {}>".format(value.__name__)}
+    if isinstance(value, types.ModuleType):
+        return {"type": "special", "value": "<module {}>".format(value.__name__)}
+    if callable(value):
+        return {"type": "special", "value": "<callable>"}
     if isinstance(value, float):
         if math.isnan(value):
             return {"type": "special", "value": "NaN"}
@@ -59,12 +67,12 @@ def encode_value(value, seen=None, depth=0):
         return value
     if depth >= 5:
         return {"type": "object", "properties": {"__truncated__": True}}
-    if isinstance(value, (list, tuple, dict)):
+    if isinstance(value, (list, tuple, collections.deque, dict)):
         object_id = str(id(value))
         if object_id in seen:
             return {"type": "reference", "objectId": object_id}
         seen[object_id] = True
-        if isinstance(value, (list, tuple)):
+        if isinstance(value, (list, tuple, collections.deque)):
             return {
                 "type": "array",
                 "items": [encode_value(item, seen, depth + 1) for item in value],
@@ -73,6 +81,18 @@ def encode_value(value, seen=None, depth=0):
         for key, item in value.items():
             if isinstance(key, (str, int, float, bool)):
                 properties[str(key)] = encode_value(item, seen, depth + 1)
+        return {"type": "object", "properties": properties}
+    if hasattr(value, "__dict__"):
+        object_id = str(id(value))
+        if object_id in seen:
+            return {"type": "reference", "objectId": object_id}
+        seen[object_id] = True
+        properties = {
+            key: encode_value(item, seen, depth + 1)
+            for index, (key, item) in enumerate(vars(value).items())
+            if index < 100 and not key.startswith("__")
+        }
+        properties["__class__"] = type(value).__name__
         return {"type": "object", "properties": properties}
     return {
         "type": "object",
@@ -110,6 +130,38 @@ def loop_iteration(line, column):
     count = state.setdefault("loops", {}).get(loop_id, 0) + 1
     state["loops"][loop_id] = count
     emit("loop_iteration", line, {"loopId": loop_id, "iteration": count})
+
+def snapshot_frame_variables(frame, line):
+    frame_id = id(frame)
+    scope_id = "<module>" if frame.f_code.co_name == "<module>" else "frame:{}:{}".format(TRACE_ID, frame_id)
+    state = FRAME_STATE.setdefault(frame_id, {"locals": {}, "last_line": None, "loops": {}})
+    previous_locals = state.get("locals", {})
+    current_locals = {
+        name: encode_value(value)
+        for name, value in frame.f_locals.items()
+        if not name.startswith("__visualize_trace_") and not name.startswith("__")
+        and not isinstance(value, (type, types.ModuleType)) and not callable(value)
+    }
+    change_line = state.get("last_line") or line
+    for name, value in current_locals.items():
+        if name not in previous_locals:
+            emit("variable_declared", change_line, {
+                "variable": {
+                    "name": name,
+                    "value": value,
+                    "scopeId": scope_id,
+                }
+            })
+        elif safe_json(previous_locals[name]) != safe_json(value):
+            emit("variable_updated", change_line, {
+                "variable": {
+                    "name": name,
+                    "value": value,
+                    "previousValue": previous_locals[name],
+                    "scopeId": scope_id,
+                }
+            })
+    state["locals"] = current_locals
 
 class Instrumenter(ast.NodeTransformer):
     def visit_If(self, node):
@@ -227,38 +279,13 @@ def trace(frame, event, arg):
     state = FRAME_STATE.setdefault(frame_id, {"locals": {}, "last_line": None, "loops": {}})
 
     if event == "line":
-        previous_line = state.get("last_line")
-        previous_locals = state.get("locals", {})
-        current_locals = {
-            name: encode_value(value)
-            for name, value in frame.f_locals.items()
-            if not name.startswith("__visualize_trace_") and not name.startswith("__")
-        }
-        change_line = previous_line or line
-        for name, value in current_locals.items():
-            if name not in previous_locals:
-                emit("variable_declared", change_line, {
-                    "variable": {
-                        "name": name,
-                        "value": value,
-                        "scopeId": function_name,
-                    }
-                })
-            elif safe_json(previous_locals[name]) != safe_json(value):
-                emit("variable_updated", change_line, {
-                    "variable": {
-                        "name": name,
-                        "value": value,
-                        "previousValue": previous_locals[name],
-                        "scopeId": function_name,
-                    }
-                })
-        state["locals"] = current_locals
+        snapshot_frame_variables(frame, line)
         state["last_line"] = line
         emit("line_executed", line, {"code": linecache.getline(USER_FILENAME, line).rstrip("\n")})
         return trace
 
     if event == "return":
+        snapshot_frame_variables(frame, line)
         if function_name != "<module>":
             active = next((item for item in reversed(ACTIVE_FRAMES) if item["frameId"] == "frame:{}:{}".format(TRACE_ID, frame_id)), None)
             if active is not None:
