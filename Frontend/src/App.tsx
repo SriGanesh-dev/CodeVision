@@ -430,6 +430,30 @@ function App() {
               </button>
 
             </div>
+
+            {/* Variable snapshots stay with the code they describe. */}
+            <section className="panel variables-panel">
+              <div className="panel-header">
+                <strong>Variables</strong>
+                <span className="muted">Live values</span>
+              </div>
+
+              {activeExecution?.variables.length ? (
+                <div className="variable-list">
+                  {activeExecution.variables.map((variable) => (
+                    <div className="variable-row" key={variable.name}>
+                      <div>
+                        <strong>{variable.name}</strong>
+                        <small>{variable.type}</small>
+                      </div>
+                      <code>{String(variable.value)}</code>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="placeholder">No variables to display yet.</p>
+              )}
+            </section>
           </div>
 
           {/* Right-side panels */}
@@ -484,19 +508,24 @@ function App() {
                 />
               )}
 
-              {/* Static Stack demonstration */}
-              {activeExecution && (
-                <>
-                  <StackVisualization
-                    values={[10, 20, 30]}
-                    activeIndex={2}
-                  />
+              {/* Render the active stack or queue snapshot from the execution step. */}
+              {(activeExecution?.dataStructure?.type === 'stack' ||
+                activeExecution?.dataStructure?.type === 'queue') && (
+                <div className="dsa-visualization-grid">
+                  {activeExecution.dataStructure.type === 'stack' && (
+                    <StackVisualization
+                      values={activeExecution.dataStructure.values}
+                      activeIndex={activeExecution.dataStructure.activeIndex}
+                    />
+                  )}
 
-                  <QueueVisualization
-                    values={[10, 20, 30]}
-                    activeIndex={0}
-                  />
-                </>
+                  {activeExecution.dataStructure.type === 'queue' && (
+                    <QueueVisualization
+                      values={activeExecution.dataStructure.values}
+                      activeIndex={activeExecution.dataStructure.activeIndex}
+                    />
+                  )}
+                </div>
               )}
 
               {/* Execution controls */}
@@ -528,42 +557,6 @@ function App() {
                 </button>
 
               </div>
-
-            </section>
-
-            {/* Variables panel */}
-            <section className="panel variables-panel">
-
-              <div className="panel-header">
-                <strong>Variables</strong>
-                <span className="muted">Live values</span>
-              </div>
-
-              {activeExecution?.variables.length ? (
-
-                <div className="variable-list">
-
-                  {activeExecution.variables.map((variable) => (
-                    <div
-                      className="variable-row"
-                      key={variable.name}
-                    >
-                      <div>
-                        <strong>{variable.name}</strong>
-                        <small>{variable.type}</small>
-                      </div>
-
-                      <code>{String(variable.value)}</code>
-                    </div>
-                  ))}
-
-                </div>
-
-              ) : (
-                <p className="placeholder">
-                  No variables to display yet.
-                </p>
-              )}
 
             </section>
 

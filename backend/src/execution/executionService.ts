@@ -1,11 +1,11 @@
-
 import { randomUUID } from "node:crypto";
-import type { ChildProcess } from "node:child_process";
 
 import {
   createContainerName,
   runPython,
-  stopContainer,
+  DockerExecutionError,
+  type PythonLifecycle,
+  type PythonRunResult,
 } from "./runners/pythonRunner.js";
 
 import type {
@@ -15,7 +15,20 @@ import type {
 } from "./executionTypes.js";
 
 const sessions = new Map<string, ExecutionSession>();
-const processes = new Map<string, ChildProcess>();
+const lifecycles = new Map<string, PythonLifecycle>();
+const executions = new Map<string, Promise<PythonRunResult>>();
+const stopRequests = new Map<string, Promise<ExecutionSession>>();
+
+function finalEvent(current: ExecutionSession, result: PythonRunResult) {
+  const event: ExecutionEvent = {
+    step: 1,
+    line: null,
+    eventType: current.status === "error" ? "error" : "output",
+    variables: {},
+    output: result.stdout || result.stderr || current.error || "",
+  };
+  current.events = [event];
+}
 
 export async function startPythonExecution(
   request: PythonExecutionRequest
@@ -35,30 +48,33 @@ export async function startPythonExecution(
 
   sessions.set(id, session);
 
-  void runPython(
+  const executionPromise = runPython(
     request.code,
     request.input ?? "",
     containerName,
-    (child) => {
-      processes.set(id, child);
-
-      // Handle a stop request that arrived before Docker started.
+    (lifecycle) => {
+      lifecycles.set(id, lifecycle);
       const current = sessions.get(id);
-
       if (current?.stopRequested) {
-        void stopContainer(containerName);
+        void lifecycle.cancel();
       }
     }
-  )
+  );
+  executions.set(id, executionPromise);
+
+  void executionPromise
     .then((result) => {
       const current = sessions.get(id);
       if (!current) return;
 
       current.output = result.stdout;
 
-      if (current.stopRequested) {
+      if (current.stopRequested || result.canceled) {
         current.status = "stopped";
         current.error = null;
+      } else if (result.outputExceeded) {
+        current.status = "error";
+        current.error = "Output limit exceeded.";
       } else if (result.timedOut) {
         current.status = "error";
         current.error = "Execution time limit exceeded.";
@@ -70,17 +86,11 @@ export async function startPythonExecution(
           result.stderr || `Program exited with code ${result.exitCode}.`;
       }
 
-      const event: ExecutionEvent = {
-        step: 1,
-        line: null,
-        eventType: current.status === "error" ? "error" : "output",
-        variables: {},
-        output: result.stdout || result.stderr || current.error || "",
-      };
-
-      current.events = [event];
+      finalEvent(current, result);
       sessions.set(id, current);
-      processes.delete(id);
+      lifecycles.delete(id);
+      executions.delete(id);
+      stopRequests.delete(id);
     })
     .catch((error: unknown) => {
       const current = sessions.get(id);
@@ -92,7 +102,9 @@ export async function startPythonExecution(
       } else {
         current.status = "error";
         current.error =
-          error instanceof Error ? error.message : "Execution failed.";
+          error instanceof DockerExecutionError
+            ? error.publicMessage
+            : "Execution failed.";
       }
 
       current.events = [{
@@ -104,7 +116,9 @@ export async function startPythonExecution(
       }];
 
       sessions.set(id, current);
-      processes.delete(id);
+      lifecycles.delete(id);
+      executions.delete(id);
+      stopRequests.delete(id);
     });
 
   return {
@@ -126,14 +140,30 @@ export async function stopPythonExecution(id: string) {
     return session;
   }
 
-  session.stopRequested = true;
-  session.status = "stopped";
-  sessions.set(id, session);
+  const existingStop = stopRequests.get(id);
+  if (existingStop) return existingStop;
 
-  // Stop the actual Docker container.
-  await stopContainer(session.containerName);
+  const stopPromise = (async () => {
+    const lifecycle = lifecycles.get(id);
+    if (lifecycle) {
+      const canceled = await lifecycle.cancel();
+      if (!canceled) {
+        return sessions.get(id) ?? session;
+      }
+      session.stopRequested = true;
+    } else {
+      session.stopRequested = true;
+    }
+    sessions.set(id, session);
 
-  processes.delete(id);
+    const executionPromise = executions.get(id);
+    if (executionPromise) {
+      await executionPromise.catch(() => undefined);
+    }
 
-  return session;
+    return sessions.get(id) ?? session;
+  })();
+
+  stopRequests.set(id, stopPromise);
+  return stopPromise;
 }
