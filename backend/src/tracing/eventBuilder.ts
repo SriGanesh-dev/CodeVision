@@ -190,10 +190,12 @@ export type DataStructureType =
   | 'queue'
   | 'linked_list'
   | 'tree'
+  | 'general_tree'
   | 'binary_search_tree'
   | 'graph'
   | 'heap'
-  | 'hash_table';
+  | 'hash_table'
+  | 'trie';
 
 export interface DataStructureCreatedEvent extends EventBase {
   eventType: 'data_structure_created';

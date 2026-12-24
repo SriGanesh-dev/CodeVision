@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import { MAX_SOURCE_CODE_LENGTH } from '../execution/executionLimits.js';
 import { analyzeJavaCode } from './java/javaTracer.js';
 import { analyzeCCode } from './c/cTracer.js';
 
@@ -334,8 +335,8 @@ export function analyzeCode(code: string, language: TraceLanguage = 'python'): A
   if (code.length === 0) {
     return [];
   }
-  if (code.length > 100_000) {
-    throw new RangeError('code must be 100,000 characters or fewer');
+  if (code.length > MAX_SOURCE_CODE_LENGTH) {
+    throw new RangeError(`code must be ${MAX_SOURCE_CODE_LENGTH} characters or fewer`);
   }
   if (language === 'java') {
     return analyzeJavaCode(code).map((event) => ({

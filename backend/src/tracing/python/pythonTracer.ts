@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ExecutionEvent } from '../eventBuilder.js';
+import { MAX_SOURCE_CODE_LENGTH } from '../../execution/executionLimits.js';
 
 const TRACE_PREFIX = '@@VISUALIZE_TRACE:';
 
@@ -355,8 +356,8 @@ export function createPythonTraceProgram(
   if (typeof code !== 'string' || code.length === 0) {
     throw new TypeError('code must be a non-empty string');
   }
-  if (code.length > 100_000) {
-    throw new RangeError('code must be 100,000 characters or fewer');
+  if (code.length > MAX_SOURCE_CODE_LENGTH) {
+    throw new RangeError(`code must be ${MAX_SOURCE_CODE_LENGTH} characters or fewer`);
   }
   if (!executionId.trim()) {
     throw new TypeError('executionId must be a non-empty string');

@@ -1,7 +1,13 @@
 import { spawn } from "node:child_process";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import type { ChildProcess } from "node:child_process";
+import { chmod, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import {
+  MAX_EXECUTION_STDERR_BYTES,
+  MAX_EXECUTION_STDOUT_BYTES,
+} from "../executionLimits.js";
+import { DOCKER_IMAGES } from "./dockerImages.js";
 
 export interface PythonRunResult {
   stdout: string;
@@ -25,11 +31,14 @@ export class DockerExecutionError extends Error {
 
 const TIMEOUT_MS = 10_000;
 const OPERATION_TIMEOUT_MS = 5_000;
-const CREATE_TIMEOUT_MS = 10_000;
+const CREATE_TIMEOUT_MS = 30_000;
+const DOCKER_CHECK_TIMEOUT_MS = 15_000;
 
-// This is a byte limit, not a UTF-16 code-unit limit.
-const MAX_OUTPUT_BYTES = 20_000;
-const DOCKER_IMAGE = "visualize-python";
+const MAX_OUTPUT_BYTES = Math.max(
+  MAX_EXECUTION_STDOUT_BYTES,
+  MAX_EXECUTION_STDERR_BYTES
+);
+const DOCKER_IMAGE = DOCKER_IMAGES.python;
 
 export function createContainerName(): string {
   return `visualize-python-${Date.now()}-${Math.floor(
@@ -42,6 +51,15 @@ interface CommandResult {
   stderr: string;
   exitCode: number | null;
   spawnError: Error | null;
+}
+
+export interface DockerReadiness {
+  dockerAvailable: boolean;
+  images: {
+    python: boolean;
+    java: boolean;
+    c: boolean;
+  };
 }
 
 function runDockerCommand(
@@ -110,26 +128,110 @@ function runDockerCommand(
   });
 }
 
-export function appendCapped(current: Buffer, chunk: Buffer): {
+export async function inspectDockerReadiness(
+  runCommand: (
+    args: string[],
+    timeoutMs: number,
+  ) => Promise<CommandResult> = runDockerCommand,
+): Promise<DockerReadiness> {
+  const unavailable: DockerReadiness = {
+    dockerAvailable: false,
+    images: { python: false, java: false, c: false },
+  };
+  const dockerInfo = await runCommand(
+    ["info", "--format", "{{.ServerVersion}}"],
+    DOCKER_CHECK_TIMEOUT_MS,
+  );
+  if (dockerInfo.spawnError || dockerInfo.exitCode !== 0) return unavailable;
+
+  const inspectImage = async (image: string) => {
+    const result = await runCommand(
+      ["image", "inspect", image],
+      DOCKER_CHECK_TIMEOUT_MS,
+    );
+    return !result.spawnError && result.exitCode === 0;
+  };
+  const [python, java, c] = await Promise.all([
+    inspectImage(DOCKER_IMAGES.python),
+    inspectImage(DOCKER_IMAGES.java),
+    inspectImage(DOCKER_IMAGES.c),
+  ]);
+  return {
+    dockerAvailable: true,
+    images: { python, java, c },
+  };
+}
+
+export function appendCapped(
+  current: Buffer,
+  chunk: Buffer,
+  maxBytes = MAX_OUTPUT_BYTES
+): {
   buffer: Buffer<ArrayBufferLike>;
   exceeded: boolean;
 } {
-  if (current.length >= MAX_OUTPUT_BYTES) {
-    return { buffer: current, exceeded: true };
+  const append = capOutputChunk(current.length, chunk, maxBytes);
+  if (append.buffer.length === 0) {
+    return { buffer: current, exceeded: append.exceeded };
+  }
+  return {
+    buffer: Buffer.concat([current, append.buffer]),
+    exceeded: append.exceeded,
+  };
+}
+
+function capOutputChunk(
+  currentLength: number,
+  chunk: Buffer,
+  maxBytes: number
+): { buffer: Buffer; exceeded: boolean } {
+  if (currentLength >= maxBytes) {
+    return { buffer: Buffer.alloc(0), exceeded: true };
   }
 
-  const remaining = MAX_OUTPUT_BYTES - current.length;
+  const remaining = maxBytes - currentLength;
   if (chunk.length > remaining) {
     return {
-      buffer: Buffer.concat([current, chunk.subarray(0, remaining)]),
+      buffer: chunk.subarray(0, remaining),
       exceeded: true,
     };
   }
 
-  return {
-    buffer: Buffer.concat([current, chunk]),
-    exceeded: false,
-  };
+  return { buffer: chunk, exceeded: false };
+}
+
+export function decodeUtf8Buffer(buffer: Buffer): string {
+  let end = buffer.length;
+  let continuationBytes = 0;
+  while (
+    end > 0 &&
+    (buffer[end - 1]! & 0b1100_0000) === 0b1000_0000 &&
+    continuationBytes < 3
+  ) {
+    continuationBytes += 1;
+    end -= 1;
+  }
+
+  if (end === 0) {
+    return buffer.toString("utf8");
+  }
+
+  if (end > 0) {
+    const lead = buffer[end - 1]!;
+    const expectedContinuationBytes =
+      lead >= 0xf0 && lead <= 0xf4
+        ? 3
+        : lead >= 0xe0 && lead <= 0xef
+          ? 2
+          : lead >= 0xc2 && lead <= 0xdf
+            ? 1
+            : 0;
+    if (expectedContinuationBytes > continuationBytes) {
+      return buffer.subarray(0, end - 1).toString("utf8");
+    }
+  }
+
+  return buffer.toString("utf8");
 }
 
 export async function stopContainer(containerName: string): Promise<void> {
@@ -190,10 +292,17 @@ export async function runPython(
   code: string,
   input: string,
   containerName: string,
-  onProcess: (child: ChildProcess) => void,
-  maxOutputLength = MAX_OUTPUT_LENGTH,
-  onLifecycle: (lifecycle: PythonLifecycle) => void
+  onLifecycle: (lifecycle: PythonLifecycle) => void = () => undefined,
+  maxOutputBytes?: number,
+  onProcess: (child: ChildProcess) => void = () => undefined
 ): Promise<PythonRunResult> {
+  const outputOverride =
+    maxOutputBytes !== undefined && Number.isFinite(maxOutputBytes)
+      ? Math.max(0, Math.floor(maxOutputBytes))
+      : undefined;
+  const stdoutLimit = outputOverride ?? MAX_EXECUTION_STDOUT_BYTES;
+  const stderrLimit = outputOverride ?? MAX_EXECUTION_STDERR_BYTES;
+
   const directory = await mkdtemp(
     path.join(tmpdir(), "visualize-python-")
   );
@@ -242,6 +351,7 @@ export async function runPython(
   };
 
   try {
+    await chmod(directory, 0o711);
     const sourcePath = path.join(directory, "main.py");
 
     await writeFile(sourcePath, code, {
@@ -361,33 +471,13 @@ export async function runPython(
       const child = spawn("docker", ["start", "-ai", containerName], {
         stdio: ["pipe", "pipe", "pipe"],
       });
+      onProcess(child);
 
-      let stdout: Buffer<ArrayBufferLike> = Buffer.alloc(0);
-      let stderr: Buffer<ArrayBufferLike> = Buffer.alloc(0);
+      const stdoutChunks: Buffer[] = [];
+      const stderrChunks: Buffer[] = [];
+      let stdoutBytes = 0;
+      let stderrBytes = 0;
       let settled = false;
-      let stopping = false;
-
-      const finish = (result: PythonRunResult) => {
-        if (settled) return;
-
-        settled = true;
-        clearTimeout(timer);
-
-        resolve({
-          ...result,
-          stdout: result.stdout.slice(0, maxOutputLength),
-          stderr: result.stderr.slice(0, maxOutputLength),
-        });
-      };
-
-      const stopRunningContainer = async () => {
-        if (stopping || settled) return;
-
-        stopping = true;
-
-        // Stop the actual container, not only the Docker CLI.
-        await stopContainer(containerName);
-      };
 
       const timer = setTimeout(() => {
         if (settled) return;
@@ -397,8 +487,9 @@ export async function runPython(
 
       child.stdout?.on("data", (chunk: Buffer) => {
         if (outputExceeded || settled) return;
-        const append = appendCapped(stdout, chunk);
-        stdout = append.buffer;
+        const append = capOutputChunk(stdoutBytes, chunk, stdoutLimit);
+        if (append.buffer.length > 0) stdoutChunks.push(append.buffer);
+        stdoutBytes += append.buffer.length;
         if (append.exceeded) {
           outputExceeded = true;
           void cleanup();
@@ -407,8 +498,9 @@ export async function runPython(
 
       child.stderr?.on("data", (chunk: Buffer) => {
         if (outputExceeded || settled) return;
-        const append = appendCapped(stderr, chunk);
-        stderr = append.buffer;
+        const append = capOutputChunk(stderrBytes, chunk, stderrLimit);
+        if (append.buffer.length > 0) stderrChunks.push(append.buffer);
+        stderrBytes += append.buffer.length;
         if (append.exceeded) {
           outputExceeded = true;
           void cleanup();
@@ -454,8 +546,8 @@ export async function runPython(
           }
 
           resolve({
-            stdout: stdout.toString("utf8"),
-            stderr: stderr.toString("utf8").replaceAll(
+            stdout: decodeUtf8Buffer(Buffer.concat(stdoutChunks, stdoutBytes)),
+            stderr: decodeUtf8Buffer(Buffer.concat(stderrChunks, stderrBytes)).replaceAll(
               "/workspace/main.py",
               "main.py"
             ),
@@ -470,6 +562,7 @@ export async function runPython(
       child.stdin?.end(input);
     });
   } finally {
+    finished = true;
     await rm(directory, { recursive: true, force: true });
   }
 }

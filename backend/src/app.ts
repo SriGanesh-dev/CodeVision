@@ -1,13 +1,27 @@
 import express from 'express';
-import { buildStaticTrace } from './tracing/traceService.js';
-import { buildPythonRuntimeTrace } from './tracing/runtimeTraceService.js';
+import {
+  buildPythonRuntimeTrace,
+  stopPythonRuntimeTrace,
+} from './tracing/runtimeTraceService.js';
+import {
+  buildCompiledRuntimeTrace,
+  stopCompiledRuntimeTrace,
+} from './tracing/compiledRuntimeTraceService.js';
 import executionRoutes from './routes/executionRoutes.js';
-import { analyzeCode } from './codeAnalyzer.js';
-import executionRoutes from "./routes/executionRoutes.js";
+import {
+  ExecutionQueueFullError,
+  ExecutionQueueWaitExpiredError,
+} from './execution/executionScheduler.js';
+import {
+  MAX_REQUEST_BODY_BYTES,
+  MAX_SOURCE_CODE_LENGTH,
+  MAX_STDIN_LENGTH,
+} from './execution/executionLimits.js';
+import { inspectDockerReadiness } from './execution/runners/pythonRunner.js';
 
 const app = express();
 
-app.use(express.json({ limit: '256kb' }));
+app.use(express.json({ limit: MAX_REQUEST_BODY_BYTES }));
 
 app.get("/api/health", (_req, res) => {
   res.json({
@@ -16,10 +30,34 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
+app.get('/api/health/ready', async (_req, res) => {
+  const readiness = await inspectDockerReadiness();
+  const ready =
+    readiness.dockerAvailable &&
+    readiness.images.python &&
+    readiness.images.java &&
+    readiness.images.c;
+  res.status(ready ? 200 : 503).json({
+    status: ready ? 'ready' : 'not_ready',
+    ...readiness,
+  });
+});
+
 app.post('/api/trace', async (req, res) => {
   try {
     if (typeof req.body?.code !== 'string') {
       res.status(400).json({ error: 'code must be a string' });
+      return;
+    }
+    if (req.body.code.length > MAX_SOURCE_CODE_LENGTH) {
+      res.status(413).json({ error: `code must be ${MAX_SOURCE_CODE_LENGTH} characters or fewer` });
+      return;
+    }
+    if (
+      req.body.input !== undefined &&
+      (typeof req.body.input !== 'string' || req.body.input.length > MAX_STDIN_LENGTH)
+    ) {
+      res.status(400).json({ error: `input must be a string of at most ${MAX_STDIN_LENGTH} characters` });
       return;
     }
 
@@ -49,14 +87,28 @@ app.post('/api/trace', async (req, res) => {
           : 'python';
     if (language === 'python') {
       res.json(
-        await buildPythonRuntimeTrace(req.body.code, req.body?.executionId),
+        await buildPythonRuntimeTrace(req.body.code, req.body?.executionId, req.body.input ?? ''),
       );
       return;
     }
 
-    const trace = buildStaticTrace(req.body.code, language, req.body?.executionId);
-    res.status(trace.status === 'error' ? 400 : 200).json(trace);
+    res.json(
+      await buildCompiledRuntimeTrace(
+        req.body.code,
+        language,
+        req.body?.executionId,
+        req.body.input ?? '',
+      ),
+    );
   } catch (error) {
+    if (error instanceof ExecutionQueueFullError) {
+      res.status(429).json({ error: error.message });
+      return;
+    }
+    if (error instanceof ExecutionQueueWaitExpiredError) {
+      res.status(503).json({ error: error.message });
+      return;
+    }
     const message = error instanceof Error ? error.message : 'Invalid trace request';
     const status =
       error instanceof RangeError ? 413 : error instanceof TypeError ? 400 : 500;
@@ -64,6 +116,38 @@ app.post('/api/trace', async (req, res) => {
   }
 });
 
+app.post('/api/trace/:id/stop', async (req, res) => {
+  const stopped =
+    (await stopPythonRuntimeTrace(req.params.id)) ||
+    (await stopCompiledRuntimeTrace(req.params.id));
+  if (!stopped) {
+    res.status(404).json({ error: 'Trace is not running.' });
+    return;
+  }
+  res.status(202).json({ executionId: req.params.id, status: 'stopping' });
+});
+
 app.use('/api/execute', executionRoutes);
+
+app.use((error: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (res.headersSent) {
+    next(error);
+    return;
+  }
+
+  if (typeof error === 'object' && error !== null && 'type' in error) {
+    const parserError = error as { type?: string };
+    if (parserError.type === 'entity.too.large') {
+      res.status(413).json({ error: 'Request body exceeds the maximum allowed size.' });
+      return;
+    }
+    if (parserError.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Request body must contain valid JSON.' });
+      return;
+    }
+  }
+
+  next(error);
+});
 
 export default app;

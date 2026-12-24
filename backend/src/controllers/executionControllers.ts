@@ -6,6 +6,11 @@ import {
   startPythonExecution,
   stopPythonExecution,
 } from "../execution/executionService.js";
+import { ExecutionQueueFullError } from "../execution/executionScheduler.js";
+import {
+  MAX_SOURCE_CODE_LENGTH,
+  MAX_STDIN_LENGTH,
+} from "../execution/executionLimits.js";
 
 export async function executeCode(
   req: Request,
@@ -20,9 +25,9 @@ export async function executeCode(
     return;
   }
 
-  if (code.length > 20_000) {
-    res.status(400).json({
-      message: "Code exceeds the maximum allowed length.",
+  if (code.length > MAX_SOURCE_CODE_LENGTH) {
+    res.status(413).json({
+      message: `Code must be ${MAX_SOURCE_CODE_LENGTH} characters or fewer.`,
     });
     return;
   }
@@ -34,9 +39,9 @@ export async function executeCode(
     return;
   }
 
-  if (typeof input === "string" && input.length > 10_000) {
+  if (typeof input === "string" && input.length > MAX_STDIN_LENGTH) {
     res.status(400).json({
-      message: "Input is too long.",
+      message: `Input must be ${MAX_STDIN_LENGTH} characters or fewer.`,
     });
     return;
   }
@@ -49,6 +54,10 @@ export async function executeCode(
 
     res.status(202).json(result);
   } catch (error) {
+    if (error instanceof ExecutionQueueFullError) {
+      res.status(429).json({ message: error.message });
+      return;
+    }
     console.error(error);
 
     res.status(500).json({

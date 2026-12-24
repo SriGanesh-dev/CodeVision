@@ -5,6 +5,8 @@ import test from "node:test";
 import {
   appendCapped,
   createContainerName,
+  decodeUtf8Buffer,
+  inspectDockerReadiness,
   runPython,
   type PythonLifecycle,
 } from "./pythonRunner.js";
@@ -61,11 +63,90 @@ test("enforces stdout and stderr byte limits while streaming", () => {
   assert.equal(result.buffer.length, 20_000);
 });
 
+test("keeps complete UTF-8 characters at output boundaries", () => {
+  const unicode = Buffer.from("😀");
+  const exact = appendCapped(Buffer.alloc(0), unicode, 4);
+  assert.equal(exact.exceeded, false);
+  assert.equal(decodeUtf8Buffer(exact.buffer), "😀");
+
+  const truncated = appendCapped(Buffer.alloc(0), unicode, 3);
+  assert.equal(truncated.exceeded, true);
+  assert.equal(truncated.buffer.length, 3);
+  assert.equal(decodeUtf8Buffer(truncated.buffer), "");
+
+  const mixed = appendCapped(Buffer.alloc(0), Buffer.from("a😀"), 4);
+  assert.equal(decodeUtf8Buffer(mixed.buffer), "a");
+});
+
+test("detects Docker daemon and image availability", (t) => {
+  if (!dockerAvailable || !dockerImageAvailable) {
+    t.skip("Docker daemon or visualize-python image is unavailable");
+    return;
+  }
+  assert.equal(dockerInfo.status, 0);
+  assert.equal(dockerImageInfo.status, 0);
+});
+
 test("creates unique container names", () => {
   assert.notEqual(createContainerName(), createContainerName());
 });
 
-test("normal Python execution", async (t) => {
+test("reports required runtime images when Docker is available", async () => {
+  const calls: { args: string[]; timeoutMs: number }[] = [];
+  const readiness = await inspectDockerReadiness(async (args, timeoutMs) => {
+    calls.push({ args, timeoutMs });
+    return {
+      stdout: "available",
+      stderr: "",
+      exitCode: args[2] === "visualize-java" ? 1 : 0,
+      spawnError: null,
+    };
+  });
+
+  assert.deepEqual(readiness, {
+    dockerAvailable: true,
+    images: { python: true, java: false, c: true },
+  });
+  assert.equal(calls.length, 4);
+  assert.ok(calls.every(({ timeoutMs }) => timeoutMs === DOCKER_CHECK_TIMEOUT_MS));
+});
+
+test("does not inspect images when Docker is unavailable", async () => {
+  const calls: string[][] = [];
+  const readiness = await inspectDockerReadiness(async (args) => {
+    calls.push(args);
+    return {
+      stdout: "",
+      stderr: "daemon unavailable",
+      exitCode: 1,
+      spawnError: null,
+    };
+  });
+
+  assert.deepEqual(readiness, {
+    dockerAvailable: false,
+    images: { python: false, java: false, c: false },
+  });
+  assert.deepEqual(calls, [["info", "--format", "{{.ServerVersion}}"]]);
+});
+
+test("returns valid Unicode when output overflows at a UTF-8 boundary", async (t) => {
+  if (!requireDocker()) {
+    t.skip("Docker or the visualize-python image is unavailable");
+    return;
+  }
+  const result = await runPython(
+    'print("😀"); print("extra")',
+    "",
+    createContainerName(),
+    undefined,
+    5
+  );
+  assert.equal(result.outputExceeded, true);
+  assert.equal(result.stdout, "😀\n");
+});
+
+test("non-root container reads the mounted source and executes Python", async (t) => {
   if (!requireDocker()) {
     t.skip("Docker or the visualize-python image is unavailable");
     return;
