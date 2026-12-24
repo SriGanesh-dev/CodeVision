@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
+import { analyzeJavaCode } from './java/javaTracer.js';
+import { analyzeCCode } from './c/cTracer.js';
 
-export type TraceLanguage = 'python';
+export type TraceLanguage = 'python' | 'java' | 'c';
 
 export type TraceEventType =
   | 'declaration'
@@ -23,6 +25,7 @@ export interface AnalyzedLine {
   functionName?: string;
   isRecursive?: boolean;
   scope?: string;
+  branch?: 'if' | 'elif' | 'else';
 }
 
 interface PythonAstResult {
@@ -34,6 +37,7 @@ interface PythonAstResult {
   functionName?: string;
   isRecursive?: boolean;
   scope?: string;
+  branch?: 'if' | 'elif' | 'else';
 }
 
 const PYTHON_AST_SCRIPT = `
@@ -57,6 +61,7 @@ except SyntaxError as error:
 events = []
 scope_stack = ["<module>"]
 declared_names = set()
+function_names = set()
 
 def source_line(node):
     if hasattr(node, "lineno") and 1 <= node.lineno <= len(lines):
@@ -151,18 +156,38 @@ class TraceVisitor(ast.NodeVisitor):
         self.generic_visit(node.value)
 
     def visit_If(self, node):
+        source = source_line(node)
+        branch = "elif" if source.strip().startswith("elif ") else "if"
         events.append({
             "line": node.lineno,
             "endLine": getattr(node, "end_lineno", node.lineno),
             "type": "condition",
             "expression": safe_unparse(node.test),
-            "scope": scope_stack[-1]
+            "scope": scope_stack[-1],
+            "branch": branch
         })
         self.generic_visit(node.test)
         for item in node.body:
             self.visit(item)
-        for item in node.orelse:
-            self.visit(item)
+        if node.orelse:
+            if isinstance(node.orelse[0], ast.If):
+                self.visit(node.orelse[0])
+            else:
+                else_line = node.orelse[0].lineno
+                for candidate in range(node.lineno, getattr(node, "end_lineno", node.lineno) + 1):
+                    if 1 <= candidate <= len(lines) and lines[candidate - 1].strip().startswith("else"):
+                        else_line = candidate
+                        break
+                events.append({
+                    "line": else_line,
+                    "endLine": getattr(node, "end_lineno", node.lineno),
+                    "type": "condition",
+                    "expression": "else",
+                    "scope": scope_stack[-1],
+                    "branch": "else"
+                })
+                for item in node.orelse:
+                    self.visit(item)
 
     def visit_For(self, node):
         target_list = target_names(node.target)
@@ -207,24 +232,27 @@ class TraceVisitor(ast.NodeVisitor):
             self.visit(item)
 
     def visit_FunctionDef(self, node):
+        function_names.add(node.name)
+        parent_scope = scope_stack[-1]
+        function_scope = node.name if parent_scope == "<module>" else parent_scope + "." + node.name
         events.append({
             "line": node.lineno,
             "endLine": getattr(node, "end_lineno", node.lineno),
             "type": "function-declaration",
             "name": node.name,
             "expression": ", ".join(arg.arg for arg in node.args.args),
-            "scope": scope_stack[-1]
+            "scope": function_scope
         })
-        scope_stack.append(node.name)
+        scope_stack.append(function_scope)
         for argument in node.args.args:
-            declared_names.add((node.name, argument.arg))
+            declared_names.add((function_scope, argument.arg))
             events.append({
                 "line": node.lineno,
                 "endLine": getattr(node, "end_lineno", node.lineno),
                 "type": "declaration",
                 "name": argument.arg,
                 "expression": "function parameter",
-                "scope": node.name
+                "scope": function_scope
             })
         for item in node.body:
             self.visit(item)
@@ -246,6 +274,8 @@ class TraceVisitor(ast.NodeVisitor):
         else:
             event_type = "function-call"
 
+        current_scope = scope_stack[-1]
+        current_name = current_scope.split(".")[-1]
         events.append({
             "line": node.lineno,
             "endLine": getattr(node, "end_lineno", node.lineno),
@@ -253,8 +283,8 @@ class TraceVisitor(ast.NodeVisitor):
             "functionName": function_name,
             "expression": ", ".join(safe_unparse(arg) for arg in node.args),
             "isRecursive": isinstance(node.func, ast.Name)
-                          and scope_stack[-1] == node.func.id,
-            "scope": scope_stack[-1]
+                          and current_name == node.func.id,
+            "scope": current_scope
         })
         self.generic_visit(node)
 
@@ -295,8 +325,8 @@ function findPythonExecutable(): string {
 }
 
 export function analyzeCode(code: string, language: TraceLanguage = 'python'): AnalyzedLine[] {
-  if (language !== 'python') {
-    throw new TypeError(`Unsupported language: ${language}. codeAnalyzer currently supports Python only.`);
+  if (language !== 'python' && language !== 'java' && language !== 'c') {
+    throw new TypeError(`Unsupported language: ${language}. codeAnalyzer supports Python, Java, and C only.`);
   }
   if (typeof code !== 'string') {
     throw new TypeError('code must be a string');
@@ -306,6 +336,32 @@ export function analyzeCode(code: string, language: TraceLanguage = 'python'): A
   }
   if (code.length > 100_000) {
     throw new RangeError('code must be 100,000 characters or fewer');
+  }
+  if (language === 'java') {
+    return analyzeJavaCode(code).map((event) => ({
+      line: event.line,
+      endLine: event.endLine,
+      source: event.source,
+      type: event.type,
+      ...(event.name ? { name: event.name } : {}),
+      ...(event.expression ? { expression: event.expression } : {}),
+      ...(event.functionName ? { functionName: event.functionName } : {}),
+      ...(event.isRecursive !== undefined ? { isRecursive: event.isRecursive } : {}),
+      ...(event.scope ? { scope: event.scope } : {}),
+    }));
+  }
+  if (language === 'c') {
+    return analyzeCCode(code).map((event) => ({
+      line: event.line,
+      endLine: event.endLine,
+      source: event.source,
+      type: event.type,
+      ...(event.name ? { name: event.name } : {}),
+      ...(event.expression ? { expression: event.expression } : {}),
+      ...(event.functionName ? { functionName: event.functionName } : {}),
+      ...(event.isRecursive !== undefined ? { isRecursive: event.isRecursive } : {}),
+      ...(event.scope ? { scope: event.scope } : {}),
+    }));
   }
 
   const sourceLines = code.split(/\r?\n/);
@@ -353,6 +409,7 @@ export function analyzeCode(code: string, language: TraceLanguage = 'python'): A
       ...(event.functionName ? { functionName: event.functionName } : {}),
       ...(event.isRecursive !== undefined ? { isRecursive: event.isRecursive } : {}),
       ...(event.scope ? { scope: event.scope } : {}),
+      ...(event.branch ? { branch: event.branch } : {}),
     };
   });
 }

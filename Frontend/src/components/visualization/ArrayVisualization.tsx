@@ -1,49 +1,52 @@
+import type { StructureValue } from '../../types/execution';
 
 interface ArrayVisualizationProps {
-  values: number[];
-  activeIndex: number;
+  values: StructureValue[];
+  activeIndex?: number;
   variableName?: string;
   operation?: string;
+  estimated?: boolean;
+  detected?: boolean;
+  hasTrace?: boolean;
 }
 
 function ArrayVisualization({
   values,
   activeIndex,
   variableName = 'array',
-  operation = 'Viewing array',
+  operation,
+  estimated = false,
+  detected = false,
+  hasTrace = false,
 }: ArrayVisualizationProps) {
   return (
     <div className="array-visualization">
       <div className="array-title">
         <strong>{variableName}</strong>
 
-        <span>
-          Array · {values.length} elements
-        </span>
+        <span>Array · {values.length} elements</span>
       </div>
 
       <div className="array-elements">
         {values.map((value, index) => (
           <div
-            className={`array-element ${
-              index === activeIndex ? 'active-element' : ''
-            }`}
+            className={`array-element${activeIndex === index ? ' active-element' : ''}`}
+            aria-current={activeIndex === index ? 'true' : undefined}
             key={index}
           >
-            <strong>{value}</strong>
+            <strong>{String(value)}</strong>
             <small>Index {index}</small>
           </div>
         ))}
       </div>
 
-      {activeIndex >= 0 && activeIndex < values.length && (
-        <p className="array-status">
-          Accessing index {activeIndex}: {values[activeIndex]}
-        </p>
-      )}
-
       <p className="array-operation">
-        Operation: {operation}
+        {estimated ? 'Estimated' : 'Runtime'} ·{' '}
+        {detected
+          ? operation || 'No array operation on this step'
+          : hasTrace
+            ? 'No array detected in this program'
+            : 'Run code to detect arrays'}
       </p>
     </div>
   );

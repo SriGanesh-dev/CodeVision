@@ -1,9 +1,5 @@
-
 import { create } from 'zustand';
-import type {
-  ExecutionStep,
-  ExecutionStatus,
-} from '../types/execution';
+import type { ExecutionStep, ExecutionStatus } from '../types/execution';
 
 interface ExecutionState {
   status: ExecutionStatus;
@@ -14,6 +10,7 @@ interface ExecutionState {
   setSteps: (steps: ExecutionStep[]) => void;
   nextStep: () => void;
   previousStep: () => void;
+  goToStep: (index: number) => void;
   resetExecution: () => void;
 }
 
@@ -33,15 +30,17 @@ export const useExecutionStore = create<ExecutionState>((set) => ({
 
   nextStep: () =>
     set((state) => ({
-      currentStep: Math.min(
-        state.currentStep + 1,
-        Math.max(state.steps.length - 1, 0),
-      ),
+      currentStep: Math.min(state.currentStep + 1, Math.max(state.steps.length - 1, 0)),
     })),
 
   previousStep: () =>
     set((state) => ({
       currentStep: Math.max(state.currentStep - 1, 0),
+    })),
+
+  goToStep: (index) =>
+    set((state) => ({
+      currentStep: Math.min(Math.max(index, 0), Math.max(state.steps.length - 1, 0)),
     })),
 
   resetExecution: () =>

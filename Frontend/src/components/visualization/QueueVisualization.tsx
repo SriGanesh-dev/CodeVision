@@ -1,32 +1,51 @@
+import type { StructureValue } from '../../types/execution';
 
 interface QueueVisualizationProps {
-  values: number[];
+  values: StructureValue[];
   activeIndex?: number;
+  variableName?: string;
+  operation?: string;
+  estimated?: boolean;
+  detected?: boolean;
+  hasTrace?: boolean;
 }
 
 function QueueVisualization({
   values,
-  activeIndex = -1,
+  activeIndex,
+  variableName = 'queue',
+  operation,
+  estimated = false,
+  detected = false,
+  hasTrace = false,
 }: QueueVisualizationProps) {
   return (
     <div className="data-structure-container">
       <div className="data-structure-heading">
-        <strong>Queue</strong>
+        <strong>
+          {variableName}
+          <span className="demo-badge">{estimated ? 'Estimated' : 'Runtime'}</span>
+        </strong>
         <span>FIFO · First In, First Out</span>
       </div>
 
       <div className="queue-container">
         {values.length === 0 ? (
-          <p className="structure-empty">Queue is empty</p>
+          <p className="structure-empty">
+            {detected
+              ? 'Queue is empty'
+              : hasTrace
+                ? 'No queue detected in this program'
+                : 'Run code to detect queue operations'}
+          </p>
         ) : (
           values.map((value, index) => (
             <div
               key={index}
-              className={`structure-node ${
-                index === activeIndex ? 'structure-active' : ''
-              }`}
+              className={`structure-node${activeIndex === index ? ' structure-active' : ''}`}
+              aria-current={activeIndex === index ? 'true' : undefined}
             >
-              {value}
+              {String(value)}
               {index === 0 && <small>FRONT</small>}
               {index === values.length - 1 && <small>REAR</small>}
             </div>
@@ -35,7 +54,12 @@ function QueueVisualization({
       </div>
 
       <p className="structure-caption">
-        Front → Rear · Enqueue adds, Dequeue removes
+        {operation ||
+          (detected
+            ? 'No queue operation on this step'
+            : hasTrace
+              ? 'No queue operation detected in this program'
+              : 'Run code to see queue operations')}
       </p>
     </div>
   );

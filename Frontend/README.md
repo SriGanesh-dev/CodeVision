@@ -1,73 +1,43 @@
-# React + TypeScript + Vite
+# CodeVision Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+## Run locally
 
-Currently, two official plugins are available:
+Start the backend from the `backend` directory:
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-]);
+```powershell
+npm install
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+In a second terminal, start the frontend from the `Frontend` directory:
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x';
-import reactDom from 'eslint-plugin-react-dom';
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-]);
+```powershell
+npm install
+npm run dev
 ```
+
+The Vite development server proxies `/api` requests to `http://localhost:3000`.
+The backend runs Python, Java, and C programs in Docker containers. Build the
+runtime images from the `backend` directory before running code; see the
+[backend setup guide](../backend/README.md).
+
+## Production API URL
+
+Set `VITE_API_BASE_URL` to the public backend origin before building the
+frontend. See `.env.example`. This value is bundled into browser code and must
+not contain credentials or secrets. Production hosting must either proxy
+frontend `/api/*` requests to the backend or configure the deployment layer to
+allow the frontend origin with CORS.
+
+The application checks `GET /api/health/ready` and shows whether Docker and all
+three runtime images are available. The ordinary `/api/health` endpoint is a
+lightweight liveness check; readiness may take several seconds while Docker is
+starting.
+
+## Learning workflow
+
+Choose a language-specific example from **Load example…**, edit the program,
+and run it to inspect the trace. Use the timeline to step or play through the
+execution and adjust playback speed. Custom test cases run sequentially and
+compare output while ignoring trailing line breaks. Project saving and sharing
+are not included in this release.

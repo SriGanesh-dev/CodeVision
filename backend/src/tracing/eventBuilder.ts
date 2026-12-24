@@ -48,6 +48,7 @@ export interface VariableState {
   value: RuntimeValue;
   scopeId?: string;
   previousValue?: RuntimeValue;
+  estimated?: boolean;
 }
 
 export interface FunctionFrame {
@@ -75,7 +76,10 @@ export type ExecutionEventType =
   | 'input_requested'
   | 'input_received'
   | 'output'
-  | 'error';
+  | 'error'
+  | 'data_structure_created'
+  | 'data_structure_operation'
+  | 'data_structure_updated';
 
 export interface EventBase {
   schemaVersion: '1.0';
@@ -160,12 +164,74 @@ export interface ErrorEvent extends EventBase {
   data: { errorType: string; message: string; traceback?: string };
 }
 
+export interface ProgramStoppedEvent extends EventBase {
+  eventType: 'program_stopped';
+  data: { reason: string };
+}
+
+export interface VariableDeletedEvent extends EventBase {
+  eventType: 'variable_deleted';
+  data: { name: string; scopeId?: string };
+}
+
+export interface InputRequestedEvent extends EventBase {
+  eventType: 'input_requested';
+  data: { prompt?: string };
+}
+
+export interface InputReceivedEvent extends EventBase {
+  eventType: 'input_received';
+  data: { value: string };
+}
+
+export type DataStructureType =
+  | 'array'
+  | 'stack'
+  | 'queue'
+  | 'linked_list'
+  | 'tree'
+  | 'binary_search_tree'
+  | 'graph'
+  | 'heap'
+  | 'hash_table';
+
+export interface DataStructureCreatedEvent extends EventBase {
+  eventType: 'data_structure_created';
+  data: {
+    structureId: string;
+    structureType: DataStructureType;
+    initialState: RuntimeValue;
+  };
+}
+
+export interface DataStructureOperationEvent extends EventBase {
+  eventType: 'data_structure_operation';
+  data: {
+    structureId: string;
+    structureType: DataStructureType;
+    operation: string;
+    arguments?: RuntimeValue[];
+  };
+}
+
+export interface DataStructureUpdatedEvent extends EventBase {
+  eventType: 'data_structure_updated';
+  data: {
+    structureId: string;
+    structureType: DataStructureType;
+    previousState: RuntimeValue;
+    currentState: RuntimeValue;
+  };
+}
+
 export type ExecutionEvent =
   | ProgramStartedEvent
   | ProgramCompletedEvent
+  | ProgramStoppedEvent
   | LineExecutedEvent
   | VariableDeclaredEvent
   | VariableUpdatedEvent
+  | VariableDeletedEvent
   | ExpressionEvaluatedEvent
   | ConditionEvaluatedEvent
   | LoopStartedEvent
@@ -173,8 +239,13 @@ export type ExecutionEvent =
   | LoopEndedEvent
   | FunctionCalledEvent
   | FunctionReturnedEvent
+  | InputRequestedEvent
+  | InputReceivedEvent
   | OutputEvent
-  | ErrorEvent;
+  | ErrorEvent
+  | DataStructureCreatedEvent
+  | DataStructureOperationEvent
+  | DataStructureUpdatedEvent;
 
 export interface ExecutionSession {
   executionId: string;
@@ -186,7 +257,7 @@ export interface ExecutionSession {
 
 export interface EventBuildOptions {
   executionId: string;
-  language?: 'python';
+  language?: 'python' | 'java' | 'c';
   startTimestamp?: number;
   includeLifecycleEvents?: boolean;
 }
@@ -220,11 +291,143 @@ export function inferRuntimeValue(expression: string | undefined): RuntimeValue 
     return { type: 'array', items };
   }
 
+  if (
+    (value.startsWith('{') && value.endsWith('}')) ||
+    (/^new\s+\w+(?:<[^>]+>)?(?:\[[^\]]*\])*\s*\{/.test(value) && value.endsWith('}'))
+  ) {
+    const arrayContent = value.startsWith('{')
+      ? value.slice(1, -1)
+      : value.slice(value.indexOf('{') + 1, -1);
+    const items = arrayContent
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean)
+      .map((item) => inferRuntimeValue(item));
+    return { type: 'array', items };
+  }
+
   if (value.startsWith('{') && value.endsWith('}')) {
     return { type: 'object', properties: {} };
   }
 
   return value;
+}
+
+function runtimeValueAsExpression(value: RuntimeValue): string {
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (value === null) return 'None';
+  if (typeof value === 'object' && 'items' in value) {
+    return `[${value.items.map((item) => runtimeValueAsExpression(item)).join(', ')}]`;
+  }
+  return 'None';
+}
+
+export function evaluateEstimatedExpression(
+  expression: string | undefined,
+  variables: Map<string, VariableState>,
+): RuntimeValue {
+  const inferred = inferRuntimeValue(expression);
+  if (expression === undefined) return inferred;
+  if (typeof inferred !== 'string') return inferred;
+
+  let resolved = expression.trim();
+  for (const [key, variable] of variables) {
+    const name = key.includes(':') ? key.slice(key.lastIndexOf(':') + 1) : key;
+    if (!name) continue;
+    resolved = resolved.replace(
+      new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g'),
+      runtimeValueAsExpression(variable.value),
+    );
+  }
+
+  resolved = resolved
+    .replace(/\bTrue\b/g, 'true')
+    .replace(/\bFalse\b/g, 'false')
+    .replace(/\bNone\b/g, 'null');
+
+  if (/^-?\d+(?:\.\d+)?$/.test(resolved)) {
+    return resolved.includes('.') ? Number(resolved) : Number.parseInt(resolved, 10);
+  }
+
+  const arithmetic = resolved.match(
+    /^(-?\d+(?:\.\d+)?)\s*(\*\*|\/\/|[+\-*\/%])\s*(-?\d+(?:\.\d+)?)$/,
+  );
+  if (arithmetic) {
+    const left = Number(arithmetic[1]);
+    const right = Number(arithmetic[3]);
+    const operator = arithmetic[2];
+    if (operator === '+') return left + right;
+    if (operator === '-') return left - right;
+    if (operator === '*') return left * right;
+    if (operator === '/') return right === 0 ? { type: 'special', value: 'undefined' } : left / right;
+    if (operator === '//') return right === 0 ? { type: 'special', value: 'undefined' } : Math.floor(left / right);
+    if (operator === '%') return right === 0 ? { type: 'special', value: 'undefined' } : left % right;
+    if (operator === '**') return left ** right;
+  }
+
+  if (
+    (resolved.startsWith('"') && resolved.endsWith('"')) ||
+    (resolved.startsWith("'") && resolved.endsWith("'"))
+  ) {
+    return resolved.slice(1, -1);
+  }
+  return inferRuntimeValue(resolved);
+}
+
+export function evaluateEstimatedCondition(
+  expression: string,
+  variables: Map<string, VariableState>,
+): boolean | null {
+  let resolved = expression.trim();
+  for (const [key, variable] of variables) {
+    const name = key.includes(':') ? key.slice(key.lastIndexOf(':') + 1) : key;
+    resolved = resolved.replace(
+      new RegExp(`\\b${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g'),
+      runtimeValueAsExpression(variable.value),
+    );
+  }
+  resolved = resolved
+    .replace(/\bTrue\b/g, 'true')
+    .replace(/\bFalse\b/g, 'false')
+    .replace(/\bNone\b/g, 'null')
+    .replace(/\band\b/g, '&&')
+    .replace(/\bor\b/g, '||')
+    .replace(/\bnot\b/g, '!');
+
+  const comparison = resolved.match(
+    /^(-?\d+(?:\.\d+)?|"[^"]*"|'[^']*'|true|false|null|\S+)\s*(==|!=|<=|>=|<|>)\s*(-?\d+(?:\.\d+)?|"[^"]*"|'[^']*'|true|false|null|\S+)$/,
+  );
+  if (!comparison) {
+    if (resolved === 'true') return true;
+    if (resolved === 'false') return false;
+    return null;
+  }
+
+  const parseOperand = (operand: string): RuntimeValue => {
+    if (/^-?\d+(?:\.\d+)?$/.test(operand)) return Number(operand);
+    if (operand === 'true') return true;
+    if (operand === 'false') return false;
+    if (operand === 'null') return null;
+    if (
+      (operand.startsWith('"') && operand.endsWith('"')) ||
+      (operand.startsWith("'") && operand.endsWith("'"))
+    ) return operand.slice(1, -1);
+    return operand;
+  };
+
+  const left = parseOperand(comparison[1] ?? '');
+  const right = parseOperand(comparison[3] ?? '');
+  const operator = comparison[2];
+  if (typeof left === 'number' && typeof right === 'number') {
+    if (operator === '<') return left < right;
+    if (operator === '<=') return left <= right;
+    if (operator === '>') return left > right;
+    if (operator === '>=') return left >= right;
+  }
+  if (operator === '==') return left === right;
+  if (operator === '!=') return left !== right;
+  return null;
 }
 
 export function buildExecutionEvents(
@@ -280,12 +483,13 @@ export function buildExecutionEvents(
       const scopeId = line.scope;
       const key = `${scopeId ?? ''}:${line.name}`;
       const previous = variables.get(key);
-      const value = inferRuntimeValue(line.expression);
+      const value = evaluateEstimatedExpression(line.expression, variables);
       const variable: VariableState = {
         name: line.name,
         value,
         ...(scopeId ? { scopeId } : {}),
         ...(previous ? { previousValue: previous.value } : {}),
+        estimated: true,
       };
       variables.set(key, variable);
 
@@ -298,17 +502,16 @@ export function buildExecutionEvents(
 
     if (line.type === 'condition' && line.expression) {
       const literal = line.expression.trim();
-      if (literal === 'True' || literal === 'true') {
+      const evaluated = evaluateEstimatedCondition(literal, variables);
+      if (evaluated !== null) {
         events.push({
           ...base(line),
           eventType: 'condition_evaluated',
-          data: { expression: line.expression, result: true, branch: 'true' },
-        } as ConditionEvaluatedEvent);
-      } else if (literal === 'False' || literal === 'false') {
-        events.push({
-          ...base(line),
-          eventType: 'condition_evaluated',
-          data: { expression: line.expression, result: false, branch: 'false' },
+          data: {
+            expression: line.expression,
+            result: evaluated,
+            branch: evaluated ? 'true' : 'false',
+          },
         } as ConditionEvaluatedEvent);
       } else {
         events.push({
@@ -333,13 +536,35 @@ export function buildExecutionEvents(
         } as LoopStartedEvent);
       }
 
-      const iteration = (loopStates.get(loopId) ?? 0) + 1;
-      loopStates.set(loopId, iteration);
-      events.push({
-        ...base(line),
-        eventType: 'loop_iteration',
-        data: { loopId, iteration },
-      } as LoopIterationEvent);
+      let estimatedIterations = 1;
+      if (line.source.trimStart().startsWith('for') && line.expression) {
+        const rangeMatch = line.expression.match(/^range\(([^)]*)\)$/);
+        if (rangeMatch) {
+          const args = (rangeMatch[1] ?? '').split(',').map((item) => item.trim());
+          if (args.length === 1 && /^-?\d+$/.test(args[0] ?? '')) {
+            estimatedIterations = Math.max(0, Number.parseInt(args[0] ?? '0', 10));
+          } else if (
+            args.length === 2 &&
+            /^-?\d+$/.test(args[0] ?? '') &&
+            /^-?\d+$/.test(args[1] ?? '')
+          ) {
+            estimatedIterations = Math.max(
+              0,
+              Number.parseInt(args[1] ?? '0', 10) -
+                Number.parseInt(args[0] ?? '0', 10),
+            );
+          }
+        }
+      }
+
+      loopStates.set(loopId, estimatedIterations);
+      for (let iteration = 1; iteration <= estimatedIterations; iteration += 1) {
+        events.push({
+          ...base(line),
+          eventType: 'loop_iteration',
+          data: { loopId, iteration },
+        } as LoopIterationEvent);
+      }
     }
 
     if (line.type === 'function-declaration') {
@@ -395,12 +620,21 @@ export function buildExecutionEvents(
     }
 
     if (line.type === 'output') {
+      const estimatedValue = evaluateEstimatedExpression(line.expression, variables);
+      const text =
+        typeof estimatedValue === 'string'
+          ? estimatedValue
+          : estimatedValue === null
+            ? 'null'
+            : typeof estimatedValue === 'object'
+              ? JSON.stringify(estimatedValue)
+              : String(estimatedValue);
       events.push({
         ...base(line),
         eventType: 'output',
         data: {
           stream: 'stdout',
-          text: line.expression ?? '',
+          text,
         },
       } as OutputEvent);
     }

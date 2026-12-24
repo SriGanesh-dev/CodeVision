@@ -190,6 +190,8 @@ export async function runPython(
   code: string,
   input: string,
   containerName: string,
+  onProcess: (child: ChildProcess) => void,
+  maxOutputLength = MAX_OUTPUT_LENGTH,
   onLifecycle: (lifecycle: PythonLifecycle) => void
 ): Promise<PythonRunResult> {
   const directory = await mkdtemp(
@@ -363,6 +365,29 @@ export async function runPython(
       let stdout: Buffer<ArrayBufferLike> = Buffer.alloc(0);
       let stderr: Buffer<ArrayBufferLike> = Buffer.alloc(0);
       let settled = false;
+      let stopping = false;
+
+      const finish = (result: PythonRunResult) => {
+        if (settled) return;
+
+        settled = true;
+        clearTimeout(timer);
+
+        resolve({
+          ...result,
+          stdout: result.stdout.slice(0, maxOutputLength),
+          stderr: result.stderr.slice(0, maxOutputLength),
+        });
+      };
+
+      const stopRunningContainer = async () => {
+        if (stopping || settled) return;
+
+        stopping = true;
+
+        // Stop the actual container, not only the Docker CLI.
+        await stopContainer(containerName);
+      };
 
       const timer = setTimeout(() => {
         if (settled) return;
