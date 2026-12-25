@@ -16,32 +16,49 @@ function HashTableVisualization({
   activeKey,
 }: HashTableVisualizationProps) {
   return (
-    <section className="data-structure-container">
-      <div className="data-structure-heading">
-        <strong>{variableName}</strong>
-        <span>
-          Hash table · {entries.length} entries
-          {estimated && <span className="demo-badge">Estimated</span>}
-        </span>
-      </div>
-      {entries.length > 0 ? (
-        <div className="hash-table-entries">
-          {entries.map((entry) => (
-            <div
-              className={`hash-table-entry${activeKey === entry.key ? ' structure-active' : ''}`}
-              aria-current={activeKey === entry.key ? 'true' : undefined}
-              key={entry.key}
-            >
-              <code>{entry.key}</code>
-              <span aria-hidden="true">→</span>
-              <strong>{String(entry.value)}</strong>
-            </div>
-          ))}
+    <section className="viz-card">
+      <div className="viz-card-header">
+        <div className="viz-card-title">
+          <strong>{variableName}</strong>
+          <span className="viz-type-pill viz-type-hash">Hash Table</span>
+          <span className={`viz-mode-badge ${estimated ? 'viz-mode-estimated' : 'viz-mode-runtime'}`}>
+            {estimated ? 'Est' : 'Live'}
+          </span>
         </div>
-      ) : (
-        <p className="structure-empty">Hash table is empty.</p>
-      )}
-      <p className="structure-caption">{operation || 'Current key/value pairs'}</p>
+        <div className="viz-card-meta">
+          <span className="viz-count">
+            {entries.length} entr{entries.length === 1 ? 'y' : 'ies'}
+          </span>
+        </div>
+      </div>
+
+      <div className="viz-hash-stage">
+        {entries.length > 0 ? (
+          <div className="hash-grid">
+            {entries.map((entry, idx) => {
+              const isActive = activeKey === entry.key;
+              return (
+                <div
+                  className={`hash-row${isActive ? ' active-cell' : ''}`}
+                  aria-current={isActive ? 'true' : undefined}
+                  key={entry.key}
+                >
+                  <span className="hash-bucket-idx">{idx}</span>
+                  <code className="hash-key">{entry.key}</code>
+                  <span className="hash-arrow" aria-hidden="true">→</span>
+                  <strong className="hash-val">{String(entry.value)}</strong>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="viz-empty-inline">Hash table is empty.</div>
+        )}
+      </div>
+
+      <div className="viz-card-footer">
+        <span className="viz-op-text">{operation || 'Key / value mappings'}</span>
+      </div>
     </section>
   );
 }
