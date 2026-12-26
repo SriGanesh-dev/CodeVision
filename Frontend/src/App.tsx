@@ -19,6 +19,7 @@ import {
   type SupportedLanguage,
 } from './codeExamples';
 import { getApiErrorMessage, getErrorLine, normalizeOutput } from './traceUiUtils';
+import type { AuthUser } from './components/AuthScreen';
 
 import './App.css';
 
@@ -64,10 +65,14 @@ async function requestTrace(
   language: SupportedLanguage,
   input: string,
   executionId: string,
+  token: string,
 ): Promise<{ response: Response; payload: TraceResponse }> {
   const response = await fetch(`${API_BASE_URL}/api/trace`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
     body: JSON.stringify({
       executionId,
       code,
@@ -78,7 +83,13 @@ async function requestTrace(
   return { response, payload: (await response.json()) as TraceResponse };
 }
 
-function App() {
+type AppProps = {
+  token: string;
+  user: AuthUser;
+  onLogout: () => void;
+};
+
+function App({ token, user, onLogout }: AppProps) {
   const [language, setLanguage] = useState<SupportedLanguage>('Python');
   const [analysisMode, setAnalysisMode] = useState<'runtime' | 'estimated' | ''>('');
   const [input, setInput] = useState('');
@@ -281,7 +292,13 @@ function App() {
     setExecutionNotice(null);
     setStatus('running');
     try {
-      const { response, payload } = await requestTrace(code, language, input, executionId);
+      const { response, payload } = await requestTrace(
+        code,
+        language,
+        input,
+        executionId,
+        token,
+      );
       if (runGeneration.current !== generation) return;
       const line = getErrorLine(payload.events, payload.error);
       setErrorLine(line ?? null);
@@ -350,7 +367,10 @@ function App() {
     try {
       const response = await fetch(
         `${API_BASE_URL}/api/trace/${encodeURIComponent(activeTraceId)}/stop`,
-        { method: 'POST' },
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        },
       );
       if (!response.ok) {
         const payload = (await response.json()) as { error?: string };
@@ -396,6 +416,7 @@ function App() {
           language,
           testCase.input,
           executionId,
+          token,
         );
         if (runGeneration.current !== generation) return;
 
@@ -865,6 +886,15 @@ function App() {
           )}
 
           <div className="header-actions">
+            <div className="account-menu" title={user.email}>
+              <span className="account-avatar" aria-hidden="true">
+                {user.name.trim().charAt(0).toUpperCase()}
+              </span>
+              <span className="account-name">{user.name}</span>
+              <button type="button" className="account-logout" onClick={onLogout}>
+                Sign out
+              </button>
+            </div>
             <button
               type="button"
               className="btn-reset"

@@ -9,31 +9,31 @@
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
   /* Surfaces */
-  --bg-app: #f3f5fa;
+  --bg-app: #f3f5f9;
   --bg-surface: #ffffff;
-  --bg-subtle: #f7f8fc;
-  --bg-muted: #eef1f8;
+  --bg-subtle: #f8fafc;
+  --bg-muted: #e9edf5;
   --bg-terminal: #0f172a;
   --bg-terminal-header: #1e293b;
 
   /* Borders */
-  --border-subtle: #e4e7f0;
-  --border-default: #d7dceb;
-  --border-strong: #bfc7dc;
+  --border-subtle: #e4e7ef;
+  --border-default: #d7dce7;
+  --border-strong: #b9c1d0;
 
   /* Text */
-  --text-primary: #181c32;
-  --text-secondary: #4a5168;
-  --text-muted: #767e96;
+  --text-primary: #1b2030;
+  --text-secondary: #4b5568;
+  --text-muted: #737d90;
   --text-inverse: #ffffff;
 
   /* Brand Accent (Indigo/Violet) */
-  --accent: #635bff;
-  --accent-hover: #5248e5;
-  --accent-soft: #f0efff;
-  --accent-soft-border: #d4d1ff;
-  --accent-text: #4f46e5;
-  --accent-glow: rgba(99, 91, 255, 0.28);
+  --accent: #5b5fc7;
+  --accent-hover: #484ca5;
+  --accent-soft: #f0f1fb;
+  --accent-soft-border: #d8daf0;
+  --accent-text: #484ca5;
+  --accent-glow: rgba(91, 95, 199, 0.22);
 
   /* Semantic */
   --success: #059669;
@@ -60,7 +60,7 @@
   --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
   --shadow-sm: 0 2px 6px rgba(15, 23, 42, 0.05);
   --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
-  --shadow-accent: 0 6px 16px rgba(99, 91, 255, 0.28);
+  --shadow-accent: 0 6px 16px rgba(91, 95, 199, 0.22);
 
   font-family: var(--font-sans);
   color: var(--text-primary);

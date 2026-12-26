@@ -140,7 +140,7 @@ function GraphVisualization({
                 markerHeight="6"
                 orient="auto-start-reverse"
               >
-                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#635bff" />
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--accent)" />
               </marker>
             </defs>
 

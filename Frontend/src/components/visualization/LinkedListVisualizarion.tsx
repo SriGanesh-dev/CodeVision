@@ -49,8 +49,8 @@ function LinkedListVisualization({
           <div className="ll-track">
             <span className="ll-head-badge">HEAD</span>
             <svg className="ll-arrow-svg" width="22" height="14" viewBox="0 0 22 14" aria-hidden="true">
-              <line x1="0" y1="7" x2="17" y2="7" stroke="#635bff" strokeWidth="2" />
-              <path d="M13 2 L20 7 L13 12" fill="none" stroke="#635bff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              <line x1="0" y1="7" x2="17" y2="7" stroke="var(--accent)" strokeWidth="2" />
+              <path d="M13 2 L20 7 L13 12" fill="none" stroke="var(--accent)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
 
             {values.map((value, index) => {
@@ -71,8 +71,8 @@ function LinkedListVisualization({
                   </div>
 
                   <svg className="ll-arrow-svg" width="24" height="14" viewBox="0 0 24 14" aria-hidden="true">
-                    <line x1="0" y1="7" x2="19" y2="7" stroke={isActive ? '#635bff' : '#94a3b8'} strokeWidth="2" />
-                    <path d="M15 2 L22 7 L15 12" fill="none" stroke={isActive ? '#635bff' : '#94a3b8'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                    <line x1="0" y1="7" x2="19" y2="7" stroke={isActive ? 'var(--accent)' : 'var(--border-strong)'} strokeWidth="2" />
+                    <path d="M15 2 L22 7 L15 12" fill="none" stroke={isActive ? 'var(--accent)' : 'var(--border-strong)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 </div>
               );

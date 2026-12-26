@@ -52,11 +52,11 @@
   width: 32px;
   height: 32px;
   border-radius: 9px;
-  background: linear-gradient(135deg, #635bff 0%, #8b5cf6 100%);
+  background: linear-gradient(135deg, var(--accent) 0%, var(--accent-hover) 100%);
   color: #fff;
   font-weight: 700;
   font-size: 16px;
-  box-shadow: 0 3px 10px rgba(99, 91, 255, 0.3);
+  box-shadow: var(--shadow-accent);
 }
 
 .brand-text strong {
@@ -244,6 +244,56 @@
   align-items: center;
   gap: 7px;
   flex-shrink: 0;
+}
+
+.account-menu {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 3px 4px 3px 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+}
+
+.account-avatar {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-hover));
+  color: #fff;
+  font-size: 11px;
+  font-weight: 800;
+}
+
+.account-name {
+  max-width: 90px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.account-logout {
+  height: 26px;
+  border: 0;
+  border-left: 1px solid var(--border-subtle);
+  border-radius: 0 6px 6px 0;
+  padding: 0 8px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.account-logout:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
 }
 
 .btn-run,
@@ -871,7 +921,7 @@
   min-height: 0;
   overflow: auto;
   padding: 12px;
-  background: #f8f9fd;
+  background: var(--bg-subtle);
 }
 
 /* Empty State & Quick Examples */
@@ -1127,7 +1177,7 @@
   justify-content: space-between;
   gap: 8px;
   padding: 9px 36px 9px 12px;
-  border-bottom: 1px solid #eef0f6;
+  border-bottom: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   flex-wrap: wrap;
 }
@@ -1167,36 +1217,18 @@
 }
 
 .viz-type-array {
-  background: #eff6ff;
-  color: #1d4ed8;
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
-.viz-type-stack {
-  background: #f5f3ff;
-  color: #6d28d9;
-}
-.viz-type-queue {
-  background: #ecfeff;
-  color: #0e7490;
-}
-.viz-type-list {
-  background: #fdf2f8;
-  color: #be185d;
-}
-.viz-type-tree {
-  background: #f0fdf4;
-  color: #15803d;
-}
-.viz-type-heap {
-  background: #eef2ff;
-  color: #4338ca;
-}
-.viz-type-graph {
-  background: #fff7ed;
-  color: #c2410c;
-}
+.viz-type-stack,
+.viz-type-queue,
+.viz-type-list,
+.viz-type-tree,
+.viz-type-heap,
+.viz-type-graph,
 .viz-type-hash {
-  background: #fefce8;
-  color: #a16207;
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 .viz-mode-badge {
@@ -1219,7 +1251,7 @@
 
 .viz-card-footer {
   padding: 7px 12px;
-  border-top: 1px solid #eef0f6;
+  border-top: 1px solid var(--border-subtle);
   background: var(--bg-subtle);
   font-size: 11px;
   color: var(--text-secondary);
@@ -1271,8 +1303,8 @@
   overflow: auto;
   min-height: 150px;
   background:
-    radial-gradient(#e2e8f0 1px, transparent 1px) 0 0 / 18px 18px,
-    #fbfcff;
+    radial-gradient(var(--border-subtle) 1px, transparent 1px) 0 0 / 18px 18px,
+    var(--bg-surface);
 }
 
 .viz-tree-svg {
@@ -1290,13 +1322,13 @@
 .svg-edge,
 .svg-graph-edge {
   fill: none;
-  stroke: #b5bfd4;
+  stroke: var(--border-strong);
   stroke-width: 2;
   transition: stroke 0.2s ease, stroke-width 0.2s ease, opacity 0.2s ease;
 }
 
 .svg-edge-active {
-  stroke: #635bff;
+  stroke: var(--accent);
   stroke-width: 2.75;
 }
 
@@ -1317,14 +1349,14 @@
 .svg-heap-node,
 .svg-graph-node {
   fill: #ffffff;
-  stroke: #635bff;
+  stroke: var(--accent);
   stroke-width: 2;
   transition: fill 0.2s ease, stroke 0.2s ease, stroke-width 0.2s ease, filter 0.2s ease;
   filter: drop-shadow(0 2px 4px rgba(15, 23, 42, 0.08));
 }
 
 .svg-tree-node-root {
-  fill: #f0efff;
+  fill: var(--accent-soft);
   stroke-width: 2.5;
 }
 
@@ -1334,40 +1366,40 @@
 }
 
 .svg-heap-node {
-  stroke: #4338ca;
-  fill: #eef2ff;
+  stroke: var(--accent-hover);
+  fill: var(--accent-soft);
 }
 
 .svg-heap-node-root {
-  fill: #e0e7ff;
+  fill: var(--accent-soft);
   stroke-width: 2.5;
 }
 
 .svg-graph-node {
-  stroke: #ea580c;
-  fill: #fff7ed;
+  stroke: var(--accent);
+  fill: var(--bg-surface);
 }
 
 .svg-graph-node-neighbor {
-  fill: #f0efff;
-  stroke: #635bff;
+  fill: var(--accent-soft);
+  stroke: var(--accent);
 }
 
 .svg-node-hovered {
   stroke-width: 3;
-  filter: drop-shadow(0 4px 10px rgba(99, 91, 255, 0.25));
+  filter: drop-shadow(0 4px 10px var(--accent-glow));
 }
 
 .svg-node-active {
-  fill: #635bff !important;
-  stroke: #4338ca !important;
+  fill: var(--accent) !important;
+  stroke: var(--accent-hover) !important;
   stroke-width: 2.8 !important;
-  filter: drop-shadow(0 4px 12px rgba(99, 91, 255, 0.38));
+  filter: drop-shadow(0 4px 12px var(--accent-glow));
 }
 
 .svg-pulse-ring {
-  fill: rgba(99, 91, 255, 0.16);
-  stroke: rgba(99, 91, 255, 0.45);
+  fill: var(--accent-glow);
+  stroke: var(--accent);
   stroke-width: 1.5;
   animation: pulse-ring 1.5s ease-out infinite;
 }
@@ -1515,7 +1547,7 @@
   place-items: center;
   border-radius: 8px;
   border: 1.5px solid var(--border-default);
-  background: #f6f8ff;
+  background: var(--bg-subtle);
   font-family: var(--font-mono);
   font-size: 14px;
   color: var(--text-primary);
@@ -1550,10 +1582,10 @@
   width: min(190px, 92%);
   min-height: 104px;
   padding: 8px;
-  border: 2px solid #cbd5e1;
+  border: 2px solid var(--border-strong);
   border-top: none;
   border-radius: 0 0 10px 10px;
-  background: linear-gradient(180deg, rgba(248, 250, 252, 0.3) 0%, #f1f5f9 100%);
+  background: linear-gradient(180deg, var(--bg-surface) 0%, var(--bg-muted) 100%);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
@@ -1566,7 +1598,7 @@
   justify-content: space-between;
   padding: 7px 10px;
   border-radius: 7px;
-  border: 1px solid #d8d4f2;
+  border: 1px solid var(--border-default);
   background: #ffffff;
   font-family: var(--font-mono);
   font-size: 12.5px;
@@ -1579,7 +1611,7 @@
 
 .stack-frame.is-top {
   border-color: var(--accent-soft-border);
-  background: #f5f3ff;
+  background: var(--accent-soft);
 }
 
 .stack-frame.active-cell {
