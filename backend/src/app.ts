@@ -26,7 +26,7 @@ app.use(express.json({ limit: MAX_REQUEST_BODY_BYTES }));
 app.get("/api/health", (_req, res) => {
   res.json({
     status: "ok",
-    service: "visualize-ai-backend",
+    service: "codevision-backend",
   });
 });
 
@@ -113,6 +113,70 @@ app.post('/api/trace', async (req, res) => {
     const status =
       error instanceof RangeError ? 413 : error instanceof TypeError ? 400 : 500;
     res.status(status).json({ error: message });
+  }
+});
+
+app.post('/api/trace/stream', async (req, res) => {
+  if (typeof req.body?.code !== 'string') {
+    res.status(400).json({ error: 'code must be a string' });
+    return;
+  }
+  if (req.body.code.length > MAX_SOURCE_CODE_LENGTH) {
+    res.status(413).json({ error: `code must be ${MAX_SOURCE_CODE_LENGTH} characters or fewer` });
+    return;
+  }
+  if (
+    req.body.input !== undefined &&
+    (typeof req.body.input !== 'string' || req.body.input.length > MAX_STDIN_LENGTH)
+  ) {
+    res.status(400).json({ error: `input must be a string of at most ${MAX_STDIN_LENGTH} characters` });
+    return;
+  }
+
+  const language =
+    req.body?.language === 'java'
+      ? 'java'
+      : req.body?.language === 'c'
+        ? 'c'
+        : 'python';
+  const executionId =
+    typeof req.body?.executionId === 'string' ? req.body.executionId : undefined;
+
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders?.();
+
+  const sendEvent = (event: string, data: unknown) => {
+    if (res.writableEnded) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+
+  sendEvent('started', { executionId, language });
+
+  try {
+    const trace =
+      language === 'python'
+        ? await buildPythonRuntimeTrace(req.body.code, executionId, req.body.input ?? '')
+        : await buildCompiledRuntimeTrace(req.body.code, language, executionId, req.body.input ?? '');
+
+    const events = trace.events ?? [];
+    const chunkSize = 25;
+    for (let i = 0; i < events.length; i += chunkSize) {
+      sendEvent('events', { chunk: events.slice(i, i + chunkSize), total: events.length });
+    }
+    sendEvent('done', {
+      status: trace.status,
+      analysisMode: trace.analysisMode,
+      output: trace.output,
+      error: trace.error,
+      totalEvents: events.length,
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Streaming trace failed.';
+    sendEvent('error', { message });
+  } finally {
+    if (!res.writableEnded) res.end();
   }
 });
 
