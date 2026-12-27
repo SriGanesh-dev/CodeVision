@@ -1,14 +1,21 @@
 import type {
+  CallFrame,
   DataStructureSnapshot,
   DataStructureSnapshots,
   GraphEdgeSnapshot,
   GraphNodeSnapshot,
   HashTableEntrySnapshot,
   ExecutionStep,
+  StepOperationBadge,
   StructureValue,
   TreeNodeSnapshot,
   Variable,
 } from './types/execution';
+import {
+  formatCallArguments,
+  inferOperationBadge,
+  snapshotCallStack,
+} from './tracing/callStack';
 
 export interface TraceEvent {
   step: number;
@@ -1013,8 +1020,10 @@ export function convertTraceEvents(
   const simulatedValues = new Map<string, StructureValue[]>();
   const structureOperations = new Map<string, string>();
   const steps: ExecutionStep[] = [];
+  const callFrames: CallFrame[] = [];
   let output = '';
   let lastOperation = '';
+  let lastBadge: StepOperationBadge | undefined;
   let lastStep: ExecutionStep | undefined;
 
   const snapshots = () =>
@@ -1119,14 +1128,42 @@ export function convertTraceEvents(
       }
     }
 
+    if (event.eventType === 'function_called') {
+      const frameId = typeof event.data.frameId === 'string' ? event.data.frameId : `frame-${steps.length + 1}`;
+      const functionName = typeof event.data.functionName === 'string' ? event.data.functionName : 'fn';
+      const callLine = typeof event.data.callLine === 'number' ? event.data.callLine : event.source?.line;
+      callFrames.push({
+        frameId,
+        functionName,
+        callLine,
+        arguments: formatCallArguments(event.data.arguments),
+        depth: callFrames.length,
+      });
+      lastBadge = { kind: 'call', label: `call ${functionName}()` };
+      if (lastStep) {
+        lastStep.callStack = snapshotCallStack(callFrames);
+        lastStep.operationBadge = lastBadge;
+      }
+    }
+
     if (event.eventType === 'function_returned') {
       const frameId = event.data.frameId;
       if (typeof frameId === 'string') {
+        const frameIdx = callFrames.findIndex((frame) => frame.frameId === frameId);
+        if (frameIdx !== -1) callFrames.splice(frameIdx, 1);
         for (const [key, variable] of variables) {
           if (variable.scopeId === frameId) variables.delete(key);
         }
+        const retVal = event.data.returnValue;
+        const formattedRet = retVal !== undefined ? String(toDisplayValue(retVal)) : '';
+        lastBadge = {
+          kind: 'return',
+          label: formattedRet ? `return ${formattedRet.slice(0, 12)}` : 'return',
+        };
         if (lastStep) {
           lastStep.variables = Array.from(variables.values());
+          lastStep.callStack = snapshotCallStack(callFrames);
+          lastStep.operationBadge = lastBadge;
           lastStep.dataStructures = snapshots();
         }
       }
@@ -1163,10 +1200,13 @@ export function convertTraceEvents(
         }
       }
 
+      lastBadge = inferOperationBadge(lastOperation);
       lastStep = {
         step: steps.length + 1,
         line,
         variables: Array.from(variables.values()),
+        callStack: snapshotCallStack(callFrames),
+        ...(lastBadge ? { operationBadge: lastBadge } : {}),
         output,
         dataStructures: snapshots(),
       };

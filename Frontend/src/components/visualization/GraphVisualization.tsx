@@ -1,7 +1,8 @@
-import { useId, useMemo, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import type {
   GraphEdgeSnapshot,
   GraphNodeSnapshot,
+  StepOperationBadge,
   StructureValue,
 } from '../../types/execution';
 
@@ -12,9 +13,11 @@ interface GraphVisualizationProps {
   operation: string;
   estimated: boolean;
   activeValue?: StructureValue;
+  directed?: boolean;
+  badge?: StepOperationBadge;
 }
 
-const SVG_WIDTH = 380;
+const SVG_WIDTH = 400;
 const SVG_HEIGHT = 250;
 const NODE_RADIUS = 19;
 
@@ -30,8 +33,8 @@ function computeGraphPositions(nodes: GraphNodeSnapshot[]) {
   }
 
   if (count <= 10) {
-    const rx = Math.min(138, 60 + count * 12);
-    const ry = Math.min(92, 46 + count * 8);
+    const rx = Math.min(145, 62 + count * 12);
+    const ry = Math.min(92, 48 + count * 8);
     nodes.forEach((node, index) => {
       const angle = (2 * Math.PI * index) / count - Math.PI / 2;
       map.set(node.id, {
@@ -42,17 +45,16 @@ function computeGraphPositions(nodes: GraphNodeSnapshot[]) {
     return map;
   }
 
-  // Concentric rings for larger graphs to avoid label overlap
   const innerCount = Math.ceil(count * 0.35);
   const outerCount = count - innerCount;
   nodes.forEach((node, index) => {
     if (index < innerCount) {
       const angle = (2 * Math.PI * index) / innerCount - Math.PI / 2;
-      map.set(node.id, { x: cx + 66 * Math.cos(angle), y: cy + 48 * Math.sin(angle) });
+      map.set(node.id, { x: cx + 68 * Math.cos(angle), y: cy + 48 * Math.sin(angle) });
     } else {
       const j = index - innerCount;
       const angle = (2 * Math.PI * j) / outerCount - Math.PI / 2 + Math.PI / outerCount;
-      map.set(node.id, { x: cx + 150 * Math.cos(angle), y: cy + 98 * Math.sin(angle) });
+      map.set(node.id, { x: cx + 156 * Math.cos(angle), y: cy + 98 * Math.sin(angle) });
     }
   });
   return map;
@@ -65,9 +67,16 @@ function GraphVisualization({
   operation,
   estimated,
   activeValue,
+  directed: initialDirected = true,
+  badge,
 }: GraphVisualizationProps) {
   const markerId = useId().replace(/:/g, '');
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [isDirected, setIsDirected] = useState(initialDirected);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const [isDragging, setIsDragging] = useState(false);
+  const dragStart = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
 
   const visibleNodes = useMemo(() => nodes.slice(0, 24), [nodes]);
   const visibleEdges = useMemo(() => edges.slice(0, 50), [edges]);
@@ -94,6 +103,31 @@ function GraphVisualization({
 
   const focusedNode = visibleNodes.find((n) => n.id === hoveredId) ?? null;
 
+  const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    setIsDragging(true);
+    dragStart.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragStart.current) return;
+    setPan({
+      x: dragStart.current.px + (e.clientX - dragStart.current.x),
+      y: dragStart.current.py + (e.clientY - dragStart.current.y),
+    });
+  };
+
+  const onPointerUp = () => {
+    setIsDragging(false);
+    dragStart.current = null;
+  };
+
+  const resetView = () => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  };
+
   return (
     <section className="viz-card">
       <div className="viz-card-header">
@@ -103,21 +137,57 @@ function GraphVisualization({
           <span className={`viz-mode-badge ${estimated ? 'viz-mode-estimated' : 'viz-mode-runtime'}`}>
             {estimated ? 'Est' : 'Live'}
           </span>
+          {badge && (
+            <span className={`step-op-badge badge-${badge.kind}`}>{badge.label}</span>
+          )}
         </div>
         <div className="viz-card-meta">
-          <span className="viz-count">
-            {nodes.length} nodes · {edges.length} edges
-          </span>
+          <button
+            type="button"
+            className={`graph-dir-toggle${isDirected ? ' active' : ''}`}
+            title="Toggle directed/undirected edges"
+            onClick={() => setIsDirected((d) => !d)}
+          >
+            {isDirected ? 'Directed →' : 'Undirected —'}
+          </button>
+          <div className="viz-zoom-controls" aria-label="Zoom controls">
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.max(0.55, Number((z - 0.15).toFixed(2))))}
+            >
+              −
+            </button>
+            <button type="button" onClick={resetView} title="Reset pan and zoom">
+              {Math.round(zoom * 100)}%
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}
+            >
+              +
+            </button>
+          </div>
         </div>
       </div>
 
       {visibleNodes.length > 0 ? (
-        <div className="viz-svg-stage">
+        <div
+          className={`viz-svg-stage viz-pannable${isDragging ? ' is-dragging' : ''}`}
+          title="Drag to pan canvas"
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={onPointerUp}
+          onPointerCancel={onPointerUp}
+        >
           <svg
             className="viz-graph-svg"
             viewBox={`0 0 ${SVG_WIDTH} ${SVG_HEIGHT}`}
             role="img"
             aria-label={`Graph visualization for ${variableName}`}
+            style={{
+              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+              transformOrigin: 'center center',
+            }}
           >
             <defs>
               <marker
@@ -129,7 +199,7 @@ function GraphVisualization({
                 markerHeight="5.5"
                 orient="auto-start-reverse"
               >
-                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#94a3b8" />
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--edge-default)" />
               </marker>
               <marker
                 id={`arrow-active-${markerId}`}
@@ -140,11 +210,10 @@ function GraphVisualization({
                 markerHeight="6"
                 orient="auto-start-reverse"
               >
-                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#635bff" />
+                <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--accent)" />
               </marker>
             </defs>
 
-            {/* Directed edges with arrowheads and self-loop support */}
             {visibleEdges.map((edge, index) => {
               const from = positions.get(edge.from);
               const to = positions.get(edge.to);
@@ -158,12 +227,17 @@ function GraphVisualization({
                 const lx = from.x;
                 const ly = from.y - NODE_RADIUS;
                 return (
-                  <path
-                    key={`${edge.from}-${edge.to}-${index}`}
-                    d={`M ${lx - 8} ${ly + 2} C ${lx - 26} ${ly - 32}, ${lx + 26} ${ly - 32}, ${lx + 8} ${ly + 2}`}
-                    className={`svg-graph-edge${isIncident ? ' svg-edge-active' : ''}${isDimmed ? ' svg-edge-dimmed' : ''}`}
-                    markerEnd={`url(#${isIncident ? `arrow-active-${markerId}` : `arrow-${markerId}`})`}
-                  />
+                  <g key={`${edge.from}-${edge.to}-${index}`}>
+                    <path
+                      d={`M ${lx - 8} ${ly + 2} C ${lx - 26} ${ly - 32}, ${lx + 26} ${ly - 32}, ${lx + 8} ${ly + 2}`}
+                      className={`svg-graph-edge${isIncident ? ' svg-edge-active' : ''}${isDimmed ? ' svg-edge-dimmed' : ''}`}
+                      markerEnd={
+                        isDirected
+                          ? `url(#${isIncident ? `arrow-active-${markerId}` : `arrow-${markerId}`})`
+                          : undefined
+                      }
+                    />
+                  </g>
                 );
               }
 
@@ -172,23 +246,38 @@ function GraphVisualization({
               const dist = Math.hypot(dx, dy) || 1;
               const startX = from.x + (dx / dist) * (NODE_RADIUS + 1);
               const startY = from.y + (dy / dist) * (NODE_RADIUS + 1);
-              const endX = to.x - (dx / dist) * (NODE_RADIUS + 4);
-              const endY = to.y - (dy / dist) * (NODE_RADIUS + 4);
+              const endOffset = isDirected ? NODE_RADIUS + 4 : NODE_RADIUS + 1;
+              const endX = to.x - (dx / dist) * endOffset;
+              const endY = to.y - (dy / dist) * endOffset;
+              const midX = (startX + endX) / 2;
+              const midY = (startY + endY) / 2;
 
               return (
-                <line
-                  key={`${edge.from}-${edge.to}-${index}`}
-                  x1={startX}
-                  y1={startY}
-                  x2={endX}
-                  y2={endY}
-                  className={`svg-graph-edge${isIncident ? ' svg-edge-active' : ''}${isDimmed ? ' svg-edge-dimmed' : ''}`}
-                  markerEnd={`url(#${isIncident ? `arrow-active-${markerId}` : `arrow-${markerId}`})`}
-                />
+                <g key={`${edge.from}-${edge.to}-${index}`}>
+                  <line
+                    x1={startX}
+                    y1={startY}
+                    x2={endX}
+                    y2={endY}
+                    className={`svg-graph-edge${isIncident ? ' svg-edge-active' : ''}${isDimmed ? ' svg-edge-dimmed' : ''}`}
+                    markerEnd={
+                      isDirected
+                        ? `url(#${isIncident ? `arrow-active-${markerId}` : `arrow-${markerId}`})`
+                        : undefined
+                    }
+                  />
+                  {edge.weight !== undefined && (
+                    <g transform={`translate(${midX}, ${midY})`} className={isDimmed ? 'svg-edge-dimmed' : ''}>
+                      <rect x={-11} y={-8} width={22} height={15} rx={4} className="svg-weight-bg" />
+                      <text y={3} className="svg-weight-text">
+                        {String(edge.weight)}
+                      </text>
+                    </g>
+                  )}
+                </g>
               );
             })}
 
-            {/* Nodes */}
             {visibleNodes.map((node) => {
               const point = positions.get(node.id);
               if (!point) return null;
@@ -237,8 +326,8 @@ function GraphVisualization({
       <div className="viz-card-footer">
         <span className="viz-op-text">
           {focusedNode
-            ? `Node ${focusedNode.label} · ${neighborIds.size} connected neighbor${neighborIds.size === 1 ? '' : 's'}`
-            : operation || 'Hover a node to inspect edges'}
+            ? `Node ${focusedNode.label} · ${neighborIds.size} neighbor${neighborIds.size === 1 ? '' : 's'}`
+            : operation || `${nodes.length} nodes · ${edges.length} edges · drag to pan`}
         </span>
       </div>
     </section>

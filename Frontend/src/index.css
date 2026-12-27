@@ -8,11 +8,13 @@
   --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  /* Surfaces */
+  /* Light Surfaces */
   --bg-app: #f3f5fa;
   --bg-surface: #ffffff;
   --bg-subtle: #f7f8fc;
   --bg-muted: #eef1f8;
+  --bg-canvas: #fbfcff;
+  --bg-canvas-dot: #e2e8f0;
   --bg-terminal: #0f172a;
   --bg-terminal-header: #1e293b;
 
@@ -20,6 +22,7 @@
   --border-subtle: #e4e7f0;
   --border-default: #d7dceb;
   --border-strong: #bfc7dc;
+  --edge-default: #94a3b8;
 
   /* Text */
   --text-primary: #181c32;
@@ -27,7 +30,7 @@
   --text-muted: #767e96;
   --text-inverse: #ffffff;
 
-  /* Brand Accent (Indigo/Violet) */
+  /* Brand Accent */
   --accent: #635bff;
   --accent-hover: #5248e5;
   --accent-soft: #f0efff;
@@ -62,6 +65,9 @@
   --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
   --shadow-accent: 0 6px 16px rgba(99, 91, 255, 0.28);
 
+  --scrollbar-thumb: #cdd4e3;
+  --scrollbar-thumb-hover: #aeb7cc;
+
   font-family: var(--font-sans);
   color: var(--text-primary);
   background: var(--bg-app);
@@ -69,6 +75,55 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+:root[data-theme='dark'] {
+  --bg-app: #0c0f1a;
+  --bg-surface: #141827;
+  --bg-subtle: #1a1f33;
+  --bg-muted: #222840;
+  --bg-canvas: #101424;
+  --bg-canvas-dot: #242b45;
+  --bg-terminal: #090c14;
+  --bg-terminal-header: #131829;
+
+  --border-subtle: #232942;
+  --border-default: #2e3654;
+  --border-strong: #414b70;
+  --edge-default: #64748b;
+
+  --text-primary: #e8ecf8;
+  --text-secondary: #b4bdd6;
+  --text-muted: #7f8aa8;
+  --text-inverse: #ffffff;
+
+  --accent: #7c74ff;
+  --accent-hover: #6c63ff;
+  --accent-soft: rgba(124, 116, 255, 0.16);
+  --accent-soft-border: rgba(124, 116, 255, 0.42);
+  --accent-text: #a9a3ff;
+  --accent-glow: rgba(124, 116, 255, 0.36);
+
+  --success: #34d399;
+  --success-soft: rgba(16, 185, 129, 0.14);
+  --success-border: rgba(16, 185, 129, 0.35);
+  --warning: #fbbf24;
+  --warning-soft: rgba(245, 158, 11, 0.14);
+  --warning-border: rgba(245, 158, 11, 0.35);
+  --danger: #f87171;
+  --danger-soft: rgba(239, 68, 68, 0.14);
+  --danger-border: rgba(239, 68, 68, 0.38);
+  --info: #60a5fa;
+  --info-soft: rgba(59, 130, 246, 0.14);
+  --info-border: rgba(59, 130, 246, 0.35);
+
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.5);
+  --shadow-accent: 0 6px 18px rgba(124, 116, 255, 0.35);
+
+  --scrollbar-thumb: #313959;
+  --scrollbar-thumb-hover: #46517a;
 }
 
 html,
@@ -84,6 +139,7 @@ body {
   background: var(--bg-app);
   color: var(--text-primary);
   overflow: hidden;
+  transition: background-color 0.2s ease, color 0.2s ease;
 }
 
 button,
@@ -111,7 +167,6 @@ textarea:focus-visible {
   outline-offset: 2px;
 }
 
-/* Custom sleek scrollbars */
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;
@@ -122,12 +177,12 @@ textarea:focus-visible {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #cdd4e3;
+  background: var(--scrollbar-thumb);
   border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #aeb7cc;
+  background: var(--scrollbar-thumb-hover);
 }
 
 @media (max-width: 960px) {

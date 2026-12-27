@@ -5,6 +5,20 @@ export interface Variable {
   scopeId?: string;
 }
 
+export interface CallFrame {
+  frameId: string;
+  functionName: string;
+  callLine?: number;
+  returnValue?: string;
+  arguments: Record<string, string>;
+  depth: number;
+}
+
+export interface StepOperationBadge {
+  kind: 'swap' | 'compare' | 'push' | 'pop' | 'enqueue' | 'dequeue' | 'visit' | 'insert' | 'update' | 'return' | 'call' | 'found';
+  label: string;
+}
+
 export type StructureValue = string | number | boolean | null;
 
 export interface TreeNodeSnapshot {
@@ -22,6 +36,7 @@ export interface GraphNodeSnapshot {
 export interface GraphEdgeSnapshot {
   from: string;
   to: string;
+  weight?: number | string;
 }
 
 export interface HashTableEntrySnapshot {
@@ -31,7 +46,7 @@ export interface HashTableEntrySnapshot {
 
 export type DataStructureVisualization =
   | { kind: 'tree' | 'trie'; root: TreeNodeSnapshot | null }
-  | { kind: 'graph'; nodes: GraphNodeSnapshot[]; edges: GraphEdgeSnapshot[] }
+  | { kind: 'graph'; nodes: GraphNodeSnapshot[]; edges: GraphEdgeSnapshot[]; directed?: boolean }
   | { kind: 'hash-table'; entries: HashTableEntrySnapshot[] };
 
 export interface DataStructureSnapshot {
@@ -39,8 +54,10 @@ export interface DataStructureSnapshot {
   values: StructureValue[];
   operation: string;
   activeIndex?: number;
+  secondaryIndex?: number;
   activeValue?: StructureValue;
   activeKey?: string;
+  badge?: StepOperationBadge;
   estimated: boolean;
   detected: boolean;
   visualization?: DataStructureVisualization;
@@ -63,6 +80,9 @@ export interface ExecutionStep {
   step: number;
   line: number;
   variables: Variable[];
+  callStack?: CallFrame[];
+  operationBadge?: StepOperationBadge;
+  description?: string;
   output?: string;
   dataStructures: DataStructureSnapshots;
 }
