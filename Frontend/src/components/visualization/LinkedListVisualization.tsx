@@ -71,8 +71,8 @@ function LinkedListVisualization({
                   </div>
 
                   <svg className="ll-arrow-svg" width="24" height="14" viewBox="0 0 24 14" aria-hidden="true">
-                    <line x1="0" y1="7" x2="19" y2="7" stroke={isActive ? 'var(--accent)' : 'var(--edge-default)'} strokeWidth="2" />
-                    <path d="M15 2 L22 7 L15 12" fill="none" stroke={isActive ? 'var(--accent)' : 'var(--edge-default)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                    <line x1="0" y1="7" x2="19" y2="7" stroke={isActive ? 'var(--accent)' : 'var(--border-strong)'} strokeWidth="2" />
+                    <path d="M15 2 L22 7 L15 12" fill="none" stroke={isActive ? 'var(--accent)' : 'var(--border-strong)'} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 </div>
               );

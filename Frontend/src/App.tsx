@@ -38,9 +38,75 @@ import TreeVisualization from './components/visualization/TreeVisualization';
 import HeapVisualization from './components/visualization/HeapVisualization';
 import GraphVisualization from './components/visualization/GraphVisualization';
 import HashTableVisualization from './components/visualization/HashTableVisualization';
+import { convertTraceEvents, type TraceEvent } from './traceToSteps';
+import {
+  CODE_EXAMPLES,
+  STARTER_CODE,
+  type SupportedLanguage,
+} from './codeExamples';
+import { getApiErrorMessage, getErrorLine, normalizeOutput } from './traceUiUtils';
+import type { AuthUser } from './components/AuthScreen';
 
 import './App.css';
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
+
+type TraceResponse = {
+  events?: TraceEvent[];
+  error?: string | null;
+  status?: 'completed' | 'error' | 'stopped';
+  output?: string;
+  timedOut?: boolean;
+  canceled?: boolean;
+  analysisMode?: 'runtime' | 'static';
+};
+
+type RuntimeReadiness = {
+  state: 'checking' | 'ready' | 'not-ready' | 'unreachable';
+  message: string;
+};
+
+interface TestCase {
+  id: string;
+  input: string;
+  expected: string;
+}
+
+interface TestResult {
+  id: string;
+  passed: boolean;
+  actual: string;
+  expected: string;
+  error?: string;
+}
+
+type LeftTab = 'console' | 'input' | 'tests';
+type RightView = 'split' | 'visuals' | 'variables';
+
+const MAX_TEST_CASES = 5;
+const LANGUAGES: SupportedLanguage[] = ['Python', 'Java', 'C'];
+
+async function requestTrace(
+  code: string,
+  language: SupportedLanguage,
+  input: string,
+  executionId: string,
+  token: string,
+): Promise<{ response: Response; payload: TraceResponse }> {
+  const response = await fetch(`${API_BASE_URL}/api/trace`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      executionId,
+      code,
+      input,
+      language: language.toLowerCase(),
+    }),
+  });
+  return { response, payload: (await response.json()) as TraceResponse };
 type RightView = 'split' | 'visuals' | 'variables' | 'callstack';
 type WorkspaceMode = 'code' | 'algorithms';
 
@@ -56,6 +122,13 @@ function readInitialTheme(): 'light' | 'dark' {
   }
 }
 
+type AppProps = {
+  token: string;
+  user: AuthUser;
+  onLogout: () => void;
+};
+
+function App({ token, user, onLogout }: AppProps) {
 function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(readInitialTheme);
   const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('code');
@@ -336,6 +409,74 @@ function App() {
     resetExecution();
     setAnalysisMode('');
     setExecutionNotice(null);
+    setStatus('running');
+    try {
+      const { response, payload } = await requestTrace(
+        code,
+        language,
+        input,
+        executionId,
+        token,
+      );
+      if (runGeneration.current !== generation) return;
+      const line = getErrorLine(payload.events, payload.error);
+      setErrorLine(line ?? null);
+      if (payload.canceled || payload.status === 'stopped') {
+        setStatus('stopped');
+        setExecutionNotice({
+          kind: 'stopped',
+          message: 'Execution was canceled.',
+        });
+        return;
+      }
+      if (payload.timedOut) {
+        setStatus('error');
+        setLeftTab('console');
+        setExecutionNotice({
+          kind: 'timeout',
+          message: payload.error ?? 'Execution exceeded the time limit.',
+          ...(line ? { line } : {}),
+        });
+        return;
+      }
+      if (!response.ok) {
+        throw new Error(payload.error ?? 'Failed to trace code');
+      }
+      const mode = payload.analysisMode === 'runtime' ? 'runtime' : 'estimated';
+      const tracedSteps = convertTraceEvents(
+        payload.events ?? [],
+        code,
+        language.toLowerCase(),
+        mode,
+      );
+      setAnalysisMode(mode);
+      setSteps(tracedSteps);
+      setStatus(payload.status === 'error' ? 'error' : tracedSteps.length > 0 ? 'paused' : 'idle');
+      if (payload.output) {
+        setLeftTab('console');
+      }
+      if (payload.error) {
+        setLeftTab('console');
+        setExecutionNotice({
+          kind: /time limit|timed out|timeout/i.test(payload.error) ? 'timeout' : 'error',
+          message: payload.error,
+          ...(line ? { line } : {}),
+        });
+      }
+    } catch (error) {
+      if (runGeneration.current !== generation) return;
+      setStatus('error');
+      setErrorLine(null);
+      setLeftTab('console');
+      setExecutionNotice({
+        kind: 'error',
+        message: getApiErrorMessage(error, 'Failed to trace code.'),
+      });
+    } finally {
+      if (runGeneration.current === generation) {
+        setActiveTraceId((current) => (current === executionId ? null : current));
+      }
+    }
   };
 
   const switchLanguage = (nextLanguage: SupportedLanguage) => {
@@ -365,6 +506,34 @@ function App() {
     setExpandedCardKey(null);
     setExecutionNotice(null);
     resetExecution();
+  const handleStop = async () => {
+    if (!activeTraceId) return;
+    stopRequested.current = true;
+    const generation = runGeneration.current;
+    try {
+      const response = await fetch(
+        `${API_BASE_URL}/api/trace/${encodeURIComponent(activeTraceId)}/stop`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        },
+      );
+      if (!response.ok) {
+        const payload = (await response.json()) as { error?: string };
+        throw new Error(payload.error ?? 'Could not cancel execution.');
+      }
+      if (runGeneration.current !== generation) return;
+      setExecutionNotice({
+        kind: 'stopped',
+        message: 'Cancellation requested. Waiting for execution to stop.',
+      });
+    } catch (error) {
+      if (runGeneration.current !== generation) return;
+      setExecutionNotice({
+        kind: 'error',
+        message: error instanceof Error ? error.message : 'Could not cancel execution.',
+      });
+    }
   };
 
   const handleRunTests = async () => {
@@ -388,8 +557,14 @@ function App() {
         activeCase = testCase;
         const executionId = crypto.randomUUID();
         setActiveTraceId(executionId);
-        const { response, payload } = await requestTrace(code, language, testCase.input, executionId);
-        if (testGenerationRef.current !== generation) return;
+        const { response, payload } = await requestTrace(
+          code,
+          language,
+          testCase.input,
+          executionId,
+          token,
+        );
+        if (runGeneration.current !== generation) return;
 
         const actual = payload.output ?? '';
         const passed =
@@ -666,6 +841,15 @@ function App() {
                   onChange={(e) => setAlgoInput(e.target.value)}
                   placeholder={activePreset.defaultInput}
                 />
+            <div className="account-menu" title={user.email}>
+              <span className="account-avatar" aria-hidden="true">
+                {user.name.trim().charAt(0).toUpperCase()}
+              </span>
+              <span className="account-name">{user.name}</span>
+              <button type="button" className="account-logout" onClick={onLogout}>
+                Sign out
+              </button>
+            </div>
                 <button
                   type="button"
                   className="btn-run btn-run-sm"
