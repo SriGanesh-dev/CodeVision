@@ -8,6 +8,7 @@ import {
   stopCompiledRuntimeTrace,
 } from './tracing/compiledRuntimeTraceService.js';
 import executionRoutes from './routes/executionRoutes.js';
+import authRoutes from './routes/authRoutes.js';
 import {
   ExecutionQueueFullError,
   ExecutionQueueWaitExpiredError,
@@ -22,6 +23,7 @@ import { inspectDockerReadiness } from './execution/runners/pythonRunner.js';
 const app = express();
 
 app.use(express.json({ limit: MAX_REQUEST_BODY_BYTES }));
+app.use('/api/auth', authRoutes);
 
 app.get("/api/health", (_req, res) => {
   res.json({

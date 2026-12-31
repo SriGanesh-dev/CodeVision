@@ -1,0 +1,20 @@
+[
+  {
+    "id": "6cf48da4-0504-4e5b-a16e-a81aac2c0184",
+    "name": "Test User",
+    "email": "auth-route-test@example.test",
+    "passwordSalt": "44d184c429d7a6da17954189f520fa41",
+    "passwordHash": "6c0dd25307f264f8dadda4ff245fa7a6a327a061a442a33c1e7143b04cd52c9ff49924e264bfec9b776d29f2a2b28d7311611be5c84ae5cff5ab9e9a2b4062ae",
+    "createdAt": "2026-12-27T09:58:33.708Z",
+    "progress": {}
+  },
+  {
+    "id": "f7784f9b-a7d8-41c4-9caf-75c5cf165f62",
+    "name": "Test User",
+    "email": "duplicate-test@example.test",
+    "passwordSalt": "259c00f43bd2f5ac65f1f38d1806315d",
+    "passwordHash": "7daae66ab1c64b52c4c3698a9ab9feece2198605d799373af7d60fbc5cde3c64170b640b82b103a1206f89411af9dc69bdde51da84d0448fa2bec6fb74b06181",
+    "createdAt": "2026-12-27T09:59:02.022Z",
+    "progress": {}
+  }
+]

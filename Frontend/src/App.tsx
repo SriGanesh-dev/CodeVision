@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import type { editor as MonacoEditor } from 'monaco-editor';
+import { toast } from 'sonner';
+import { Gauge, Play, RefreshCw, RotateCcw, Square } from 'lucide-react';
 
 import { useExecutionStore } from './store/executionStore';
+import { useDsaProgressStore } from './store/dsaProgressStore';
+import { ALL_STRIVER_PROBLEMS } from './data/striverDsaMap';
 import {
   ALGORITHM_PRESETS,
   generateAlgorithmSteps,
@@ -20,7 +24,11 @@ import {
   type ExecutionNotice,
 } from './hooks/useTraceRunner';
 
-import HeaderBar from './components/workspace/HeaderBar';
+import NavBar, { type NavPage } from './components/workspace/NavBar';
+import AlgorithmsPanel from './components/workspace/AlgorithmsPanel';
+import DsaMapView from './components/workspace/DsaMapView';
+import ProfileView from './components/workspace/ProfileView';
+import { estimateComplexity, type ComplexityEstimate } from './tracing/complexityAnalyzer';
 import EditorDrawer, {
   type LeftTab,
   type TestCase,
@@ -29,6 +37,7 @@ import EditorDrawer, {
 import VariablesPanel from './components/workspace/VariablesPanel';
 import CallStackPanel from './components/workspace/CallStackPanel';
 import TimelineBar from './components/workspace/TimelineBar';
+import ExecutionLoader from './components/workspace/ExecutionLoader';
 
 import ArrayVisualization from './components/visualization/ArrayVisualization';
 import StackVisualization from './components/visualization/StackVisualization';
@@ -38,78 +47,12 @@ import TreeVisualization from './components/visualization/TreeVisualization';
 import HeapVisualization from './components/visualization/HeapVisualization';
 import GraphVisualization from './components/visualization/GraphVisualization';
 import HashTableVisualization from './components/visualization/HashTableVisualization';
-import { convertTraceEvents, type TraceEvent } from './traceToSteps';
-import {
-  CODE_EXAMPLES,
-  STARTER_CODE,
-  type SupportedLanguage,
-} from './codeExamples';
-import { getApiErrorMessage, getErrorLine, normalizeOutput } from './traceUiUtils';
-import type { AuthUser } from './components/AuthScreen';
 
 import './App.css';
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
-
-type TraceResponse = {
-  events?: TraceEvent[];
-  error?: string | null;
-  status?: 'completed' | 'error' | 'stopped';
-  output?: string;
-  timedOut?: boolean;
-  canceled?: boolean;
-  analysisMode?: 'runtime' | 'static';
-};
-
-type RuntimeReadiness = {
-  state: 'checking' | 'ready' | 'not-ready' | 'unreachable';
-  message: string;
-};
-
-interface TestCase {
-  id: string;
-  input: string;
-  expected: string;
-}
-
-interface TestResult {
-  id: string;
-  passed: boolean;
-  actual: string;
-  expected: string;
-  error?: string;
-}
-
-type LeftTab = 'console' | 'input' | 'tests';
-type RightView = 'split' | 'visuals' | 'variables';
-
-const MAX_TEST_CASES = 5;
-const LANGUAGES: SupportedLanguage[] = ['Python', 'Java', 'C'];
-
-async function requestTrace(
-  code: string,
-  language: SupportedLanguage,
-  input: string,
-  executionId: string,
-  token: string,
-): Promise<{ response: Response; payload: TraceResponse }> {
-  const response = await fetch(`${API_BASE_URL}/api/trace`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({
-      executionId,
-      code,
-      input,
-      language: language.toLowerCase(),
-    }),
-  });
-  return { response, payload: (await response.json()) as TraceResponse };
 type RightView = 'split' | 'visuals' | 'variables' | 'callstack';
-type WorkspaceMode = 'code' | 'algorithms';
 
+const LANGUAGES: SupportedLanguage[] = ['Python', 'Java', 'C'];
 const MAX_TEST_CASES = 5;
 
 function readInitialTheme(): 'light' | 'dark' {
@@ -122,16 +65,16 @@ function readInitialTheme(): 'light' | 'dark' {
   }
 }
 
-type AppProps = {
-  token: string;
-  user: AuthUser;
-  onLogout: () => void;
-};
+interface AppProps {
+  token?: string;
+  user?: { id?: string; name?: string; email?: string };
+  onLogout?: () => void;
+}
 
-function App({ token, user, onLogout }: AppProps) {
-function App() {
+function App({ token: propToken, user: propUser, onLogout }: AppProps = {}) {
   const [theme, setTheme] = useState<'light' | 'dark'>(readInitialTheme);
-  const [workspaceMode, setWorkspaceMode] = useState<WorkspaceMode>('code');
+  const [activePage, setActivePage] = useState<NavPage>('code');
+
   const [language, setLanguage] = useState<SupportedLanguage>('Python');
   const [analysisMode, setAnalysisMode] = useState<'runtime' | 'estimated' | ''>('');
   const [input, setInput] = useState('');
@@ -147,15 +90,33 @@ function App() {
   const [expandedCardKey, setExpandedCardKey] = useState<string | null>(null);
   const [code, setCode] = useState(STARTER_CODE.Python);
 
-  // Algorithm Mode state
   const [activePresetId, setActivePresetId] = useState<AlgorithmPresetId>('bubble-sort');
   const [algoInput, setAlgoInput] = useState(ALGORITHM_PRESETS[0].defaultInput);
 
-  // Drag-resizable split pane ratios (%)
   const [splitPercent, setSplitPercent] = useState(46);
   const [editorHeightPercent, setEditorHeightPercent] = useState(64);
   const workspaceRef = useRef<HTMLElement | null>(null);
   const leftPaneRef = useRef<HTMLElement | null>(null);
+
+  const user = propUser?.email
+    ? { id: propUser.id ?? 'session', name: propUser.name ?? propUser.email, email: propUser.email, createdAt: '', progress: {} }
+    : null;
+  const activeToken = propToken ?? '';
+  const progress = useDsaProgressStore((s) => s.progress);
+  const [complexity, setComplexity] = useState<ComplexityEstimate | null>(null);
+  const solvedCount = useMemo(
+    () => ALL_STRIVER_PROBLEMS.filter((p) => progress[p.id] === 'solved').length,
+    [progress],
+  );
+
+  const handleAnalyzeComplexity = () => {
+    const result = estimateComplexity(code, language);
+    setComplexity(result);
+    toast.info(`Time: ${result.time} · Space: ${result.space}`, {
+      description: `${result.timeReason} | ${result.spaceReason}`,
+      duration: 3200,
+    });
+  };
 
   const {
     status,
@@ -178,6 +139,7 @@ function App() {
     stopTrace,
     cancelPending,
   } = useTraceRunner({
+    token: activeToken,
     setSteps,
     setStatus,
     setAnalysisMode,
@@ -193,10 +155,7 @@ function App() {
 
   const activeExecution = steps[currentStep];
   const previousExecution = currentStep > 0 ? steps[currentStep - 1] : undefined;
-  const activePreset =
-    ALGORITHM_PRESETS.find((p) => p.id === activePresetId) ?? ALGORITHM_PRESETS[0];
 
-  // Apply theme to root element & persist
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     try {
@@ -214,7 +173,6 @@ function App() {
     return map;
   }, [previousExecution]);
 
-  // Playback timer
   useEffect(() => {
     if (!isPlaying || steps.length === 0) return;
     const timer = window.setTimeout(() => {
@@ -230,9 +188,8 @@ function App() {
     return () => window.clearTimeout(timer);
   }, [currentStep, goToStep, isPlaying, playbackDelay, setStatus, steps.length]);
 
-  // Keyboard shortcuts
   useEffect(() => {
-    if (steps.length === 0) return;
+    if (steps.length === 0 || (activePage !== 'code' && activePage !== 'algos')) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (
@@ -283,9 +240,8 @@ function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [currentStep, goToStep, isPlaying, nextStep, previousStep, setStatus, steps.length]);
+  }, [activePage, currentStep, goToStep, isPlaying, nextStep, previousStep, setStatus, steps.length]);
 
-  // Drag resize handlers
   const startVerticalResize = (e: React.PointerEvent) => {
     e.preventDefault();
     const container = workspaceRef.current;
@@ -324,7 +280,6 @@ function App() {
     window.addEventListener('pointerup', onUp);
   };
 
-  // Monaco editor references
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null);
   const decorationIds = useRef<string[]>([]);
   const errorDecorationIds = useRef<string[]>([]);
@@ -332,7 +287,7 @@ function App() {
   useEffect(() => {
     const editor = editorRef.current;
     if (!editor) return;
-    if (!activeExecution) {
+    if (!activeExecution || activePage !== 'code') {
       decorationIds.current = editor.deltaDecorations(decorationIds.current, []);
       return;
     }
@@ -352,7 +307,7 @@ function App() {
       },
     ]);
     editor.revealLineInCenter(activeExecution.line);
-  }, [activeExecution]);
+  }, [activeExecution, activePage]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -409,74 +364,6 @@ function App() {
     resetExecution();
     setAnalysisMode('');
     setExecutionNotice(null);
-    setStatus('running');
-    try {
-      const { response, payload } = await requestTrace(
-        code,
-        language,
-        input,
-        executionId,
-        token,
-      );
-      if (runGeneration.current !== generation) return;
-      const line = getErrorLine(payload.events, payload.error);
-      setErrorLine(line ?? null);
-      if (payload.canceled || payload.status === 'stopped') {
-        setStatus('stopped');
-        setExecutionNotice({
-          kind: 'stopped',
-          message: 'Execution was canceled.',
-        });
-        return;
-      }
-      if (payload.timedOut) {
-        setStatus('error');
-        setLeftTab('console');
-        setExecutionNotice({
-          kind: 'timeout',
-          message: payload.error ?? 'Execution exceeded the time limit.',
-          ...(line ? { line } : {}),
-        });
-        return;
-      }
-      if (!response.ok) {
-        throw new Error(payload.error ?? 'Failed to trace code');
-      }
-      const mode = payload.analysisMode === 'runtime' ? 'runtime' : 'estimated';
-      const tracedSteps = convertTraceEvents(
-        payload.events ?? [],
-        code,
-        language.toLowerCase(),
-        mode,
-      );
-      setAnalysisMode(mode);
-      setSteps(tracedSteps);
-      setStatus(payload.status === 'error' ? 'error' : tracedSteps.length > 0 ? 'paused' : 'idle');
-      if (payload.output) {
-        setLeftTab('console');
-      }
-      if (payload.error) {
-        setLeftTab('console');
-        setExecutionNotice({
-          kind: /time limit|timed out|timeout/i.test(payload.error) ? 'timeout' : 'error',
-          message: payload.error,
-          ...(line ? { line } : {}),
-        });
-      }
-    } catch (error) {
-      if (runGeneration.current !== generation) return;
-      setStatus('error');
-      setErrorLine(null);
-      setLeftTab('console');
-      setExecutionNotice({
-        kind: 'error',
-        message: getApiErrorMessage(error, 'Failed to trace code.'),
-      });
-    } finally {
-      if (runGeneration.current === generation) {
-        setActiveTraceId((current) => (current === executionId ? null : current));
-      }
-    }
   };
 
   const switchLanguage = (nextLanguage: SupportedLanguage) => {
@@ -490,12 +377,13 @@ function App() {
     setExpandedCardKey(null);
     setExecutionNotice(null);
     resetExecution();
+    toast.info(`Switched to ${nextLanguage}`, { duration: 1200 });
   };
 
   const loadExample = (id: string) => {
     const example = CODE_EXAMPLES.find((item) => item.id === id);
     if (!example) return;
-    setWorkspaceMode('code');
+    setActivePage('code');
     setLanguage(example.language);
     setCode(example.code);
     setInput(example.input);
@@ -506,33 +394,23 @@ function App() {
     setExpandedCardKey(null);
     setExecutionNotice(null);
     resetExecution();
-  const handleStop = async () => {
-    if (!activeTraceId) return;
-    stopRequested.current = true;
-    const generation = runGeneration.current;
-    try {
-      const response = await fetch(
-        `${API_BASE_URL}/api/trace/${encodeURIComponent(activeTraceId)}/stop`,
-        {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` },
-        },
-      );
-      if (!response.ok) {
-        const payload = (await response.json()) as { error?: string };
-        throw new Error(payload.error ?? 'Could not cancel execution.');
-      }
-      if (runGeneration.current !== generation) return;
-      setExecutionNotice({
-        kind: 'stopped',
-        message: 'Cancellation requested. Waiting for execution to stop.',
-      });
-    } catch (error) {
-      if (runGeneration.current !== generation) return;
-      setExecutionNotice({
-        kind: 'error',
-        message: error instanceof Error ? error.message : 'Could not cancel execution.',
-      });
+    toast.info(`Loaded ${example.language}: ${example.title}`, { duration: 1400 });
+  };
+
+  const openAlgoPreset = (presetId: AlgorithmPresetId) => {
+    const preset = ALGORITHM_PRESETS.find((p) => p.id === presetId);
+    if (!preset) return;
+    setActivePage('algos');
+    setActivePresetId(preset.id);
+    setAlgoInput(preset.defaultInput);
+    handleRunAlgorithm(preset.id, preset.defaultInput);
+  };
+
+  const handleNavigate = (page: NavPage) => {
+    setActivePage(page);
+    setIsPlaying(false);
+    if (page === 'algos' && steps.length === 0) {
+      handleRunAlgorithm(activePresetId, algoInput);
     }
   };
 
@@ -562,9 +440,9 @@ function App() {
           language,
           testCase.input,
           executionId,
-          token,
+          activeToken,
         );
-        if (runGeneration.current !== generation) return;
+        if (testGenerationRef.current !== generation) return;
 
         const actual = payload.output ?? '';
         const passed =
@@ -757,35 +635,136 @@ function App() {
 
   const hasVisibleDataStructures = vizCards.length > 0;
   const callStack = activeExecution?.callStack ?? [];
+  const statusLabel = isPlaying
+    ? 'Playing'
+    : status === 'completed'
+      ? 'Completed'
+      : status === 'paused'
+        ? 'Paused'
+        : status === 'running'
+          ? 'Running'
+          : status === 'error'
+            ? 'Error'
+            : status === 'stopped'
+              ? 'Stopped'
+              : 'Ready';
 
   return (
     <div className="ide-shell">
-      <HeaderBar
-        workspaceMode={workspaceMode}
-        onModeChange={(mode) => {
-          setWorkspaceMode(mode);
-          setIsPlaying(false);
-          if (mode === 'algorithms' && steps.length === 0) {
-            handleRunAlgorithm(activePresetId, algoInput);
-          }
-        }}
-        language={language}
-        onLanguageChange={switchLanguage}
-        onLoadExample={loadExample}
+      <NavBar
+        activePage={activePage}
+        onNavigate={handleNavigate}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
-        runtimeReadiness={runtimeReadiness}
-        onRefreshHealth={() => void refreshRuntimeReadiness()}
-        status={status}
-        isPlaying={isPlaying}
-        isRunningTests={isRunningTests}
-        analysisMode={analysisMode}
-        onRun={handleRun}
-        onStop={() => void stopTrace()}
-        onReset={handleReset}
+        user={user}
+        onOpenAuth={() => setActivePage('profile')}
+        solvedCount={solvedCount}
+        totalProblems={ALL_STRIVER_PROBLEMS.length}
       />
 
-      {executionNotice && (
+      {activePage === 'code' && (
+        <div className="code-subtoolbar">
+          <div className="header-left">
+            <div className="lang-switcher" role="group" aria-label="Programming language">
+              {LANGUAGES.map((lang) => (
+                <button
+                  key={lang}
+                  type="button"
+                  className={`lang-pill${language === lang ? ' active' : ''}`}
+                  disabled={status === 'running' || isRunningTests}
+                  onClick={() => switchLanguage(lang)}
+                >
+                  {lang}
+                </button>
+              ))}
+            </div>
+            <select
+              className="example-select"
+              aria-label="Load code example"
+              value=""
+              disabled={status === 'running' || isRunningTests}
+              onChange={(event) => {
+                if (event.target.value) loadExample(event.target.value);
+              }}
+            >
+              <option value="">Examples…</option>
+              {CODE_EXAMPLES.map((example) => (
+                <option key={example.id} value={example.id}>
+                  [{example.category}] {example.language}: {example.title}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="drawer-mini-btn complexity-btn"
+              onClick={handleAnalyzeComplexity}
+              title="Calculate estimated Time & Space complexity"
+            >
+              <Gauge size={13} /> Complexity
+            </button>
+            {complexity && (
+              <div
+                className="complexity-strip"
+                title={`Time: ${complexity.timeReason} · Space: ${complexity.spaceReason}`}
+              >
+                <span className="complexity-pill">
+                  Time <strong>{complexity.time}</strong>
+                </span>
+                <span className="complexity-pill space">
+                  Space <strong>{complexity.space}</strong>
+                </span>
+              </div>
+            )}
+          </div>
+          <div className="header-right">
+            <div
+              className={`health-chip health-${runtimeReadiness.state}`}
+              role="status"
+              aria-live="polite"
+            >
+              <span className="health-dot" aria-hidden="true" />
+              <span className="health-text">{runtimeReadiness.message}</span>
+              <button
+                type="button"
+                className="health-refresh"
+                onClick={() => void refreshRuntimeReadiness()}
+                disabled={runtimeReadiness.state === 'checking'}
+                title="Re-check runtime setup"
+              >
+                <RefreshCw size={11} />
+              </button>
+            </div>
+            <span className={`status-chip status-${isPlaying ? 'playing' : status}`}>
+              <span className="status-dot" aria-hidden="true" />
+              {statusLabel}
+            </span>
+            {analysisMode && (
+              <span className={`trace-mode-chip mode-${analysisMode}`}>
+                {analysisMode === 'runtime' ? 'Runtime' : 'Estimated'}
+              </span>
+            )}
+            <button type="button" className="btn-reset btn-run-sm" onClick={handleReset}>
+              <RotateCcw size={12} /> Reset
+            </button>
+            {status === 'running' ? (
+              <button type="button" className="btn-stop btn-run-sm" onClick={() => void stopTrace()}>
+                <Square size={12} /> Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn-run btn-run-sm"
+                onClick={handleRun}
+                disabled={isRunningTests}
+              >
+                <Play size={12} /> Run &amp; Visualize
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {executionNotice && (activePage === 'code' || activePage === 'algos') && (
         <div className={`notice-banner notice-${executionNotice.kind}`} role="alert">
           <span className="notice-message">
             {executionNotice.line ? <strong>Line {executionNotice.line}: </strong> : null}
@@ -797,400 +776,360 @@ function App() {
         </div>
       )}
 
-      <main
-        ref={workspaceRef}
-        className="ide-workspace ide-workspace-resizable"
-        style={{
-          gridTemplateColumns: `minmax(280px, ${splitPercent}%) 8px minmax(300px, 1fr)`,
-        }}
-      >
-        {/* LEFT PANE */}
-        <section ref={leftPaneRef} className="pane pane-left">
-          {workspaceMode === 'algorithms' ? (
-            <div className="algo-panel">
-              <div className="algo-header">
-                <strong>Algorithm Presets</strong>
-                <span className="meta-muted">Runs locally — no Docker needed</span>
-              </div>
-              <div className="algo-grid">
-                {ALGORITHM_PRESETS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`algo-preset-card${activePresetId === preset.id ? ' active' : ''}`}
-                    onClick={() => {
-                      setActivePresetId(preset.id);
-                      setAlgoInput(preset.defaultInput);
-                      handleRunAlgorithm(preset.id, preset.defaultInput);
-                    }}
-                  >
-                    <div className="algo-card-top">
-                      <span className="quick-example-lang">{preset.category}</span>
-                      <code className="algo-complexity">{preset.complexity}</code>
-                    </div>
-                    <strong>{preset.name}</strong>
-                    <small>{preset.description}</small>
-                  </button>
-                ))}
-              </div>
-              <div className="algo-input-row">
-                <input
-                  type="text"
-                  aria-label="Algorithm input"
-                  value={algoInput}
-                  onChange={(e) => setAlgoInput(e.target.value)}
-                  placeholder={activePreset.defaultInput}
-                />
-            <div className="account-menu" title={user.email}>
-              <span className="account-avatar" aria-hidden="true">
-                {user.name.trim().charAt(0).toUpperCase()}
-              </span>
-              <span className="account-name">{user.name}</span>
-              <button type="button" className="account-logout" onClick={onLogout}>
-                Sign out
-              </button>
-            </div>
-                <button
-                  type="button"
-                  className="btn-run btn-run-sm"
-                  onClick={() => handleRunAlgorithm(activePresetId, algoInput)}
-                >
-                  ▶ Visualize
-                </button>
-              </div>
-              <div className="editor-card algo-code-preview">
-                <div className="pane-bar">
-                  <div className="file-tab">
-                    <span className="file-dot lang-python" aria-hidden="true" />
-                    <span>{activePreset.name}</span>
-                  </div>
-                  <span className="active-line-pill">{activePreset.complexity}</span>
-                </div>
-                <pre className="algo-code-lines">
-                  {activePreset.code.split('\n').map((line, i) => (
-                    <div
-                      key={i}
-                      className={`algo-code-line${activeExecution?.line === i + 1 ? ' is-active' : ''}`}
-                    >
-                      <span className="algo-ln">{i + 1}</span>
-                      <code>{line}</code>
-                    </div>
-                  ))}
-                </pre>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div
-                className="editor-card"
-                style={{ flex: `0 0 ${editorHeightPercent}%`, minHeight: 160 }}
-              >
-                <div className="pane-bar">
-                  <div className="file-tab">
-                    <span className={`file-dot lang-${language.toLowerCase()}`} aria-hidden="true" />
-                    <span>
-                      main.{language === 'Python' ? 'py' : language === 'Java' ? 'java' : 'c'}
-                    </span>
-                  </div>
-                  <div className="pane-bar-meta">
-                    {activeExecution ? (
-                      <span className="active-line-pill">Line {activeExecution.line}</span>
-                    ) : (
-                      <span className="meta-muted">{code.split('\n').length} lines</span>
-                    )}
-                  </div>
-                </div>
+      {activePage === 'dsa-map' && (
+        <DsaMapView
+          onOpenAlgoPreset={openAlgoPreset}
+          onOpenExample={loadExample}
+        />
+      )}
 
-                <div className="monaco-wrapper">
-                  <Editor
-                    height="100%"
-                    language={language.toLowerCase()}
-                    theme={theme === 'dark' ? 'vs-dark' : 'vs'}
-                    value={code}
-                    onChange={(value) => {
-                      setCode(value ?? '');
-                      setErrorLine(null);
+      {activePage === 'profile' && (
+        <ProfileView
+          user={user}
+          onLogout={() => onLogout?.()}
+          onNavigateMap={() => setActivePage('dsa-map')}
+        />
+      )}
+
+      {(activePage === 'code' || activePage === 'algos') && (
+        <>
+          <main
+            ref={workspaceRef}
+            className="ide-workspace ide-workspace-resizable"
+            style={{
+              gridTemplateColumns: `minmax(280px, ${splitPercent}%) 8px minmax(300px, 1fr)`,
+            }}
+          >
+            <section ref={leftPaneRef} className="pane pane-left">
+              {activePage === 'algos' ? (
+                <AlgorithmsPanel
+                  activePresetId={activePresetId}
+                  algoInput={algoInput}
+                  activeLine={activeExecution?.line}
+                  onSelectPreset={(preset) => {
+                    setActivePresetId(preset.id);
+                    setAlgoInput(preset.defaultInput);
+                    handleRunAlgorithm(preset.id, preset.defaultInput);
+                  }}
+                  onInputChange={setAlgoInput}
+                  onRun={() => handleRunAlgorithm(activePresetId, algoInput)}
+                />
+              ) : (
+                <>
+                  <div
+                    className="editor-card"
+                    style={{ flex: `0 0 ${editorHeightPercent}%`, minHeight: 160 }}
+                  >
+                    <div className="pane-bar">
+                      <div className="file-tab">
+                        <span className={`file-dot lang-${language.toLowerCase()}`} aria-hidden="true" />
+                        <span>
+                          main.{language === 'Python' ? 'py' : language === 'Java' ? 'java' : 'c'}
+                        </span>
+                      </div>
+                      <div className="pane-bar-meta">
+                        {activeExecution ? (
+                          <span className="active-line-pill">Line {activeExecution.line}</span>
+                        ) : (
+                          <span className="meta-muted">{code.split('\n').length} lines</span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="monaco-wrapper">
+                      <Editor
+                        height="100%"
+                        language={language.toLowerCase()}
+                        theme={theme === 'dark' ? 'vs-dark' : 'vs'}
+                        value={code}
+                        onChange={(value) => {
+                          setCode(value ?? '');
+                          setComplexity(null);
+                          setErrorLine(null);
+                          setTestResults([]);
+                          setExecutionNotice(null);
+                        }}
+                        onMount={(editor) => {
+                          editorRef.current = editor;
+                        }}
+                        options={{
+                          minimap: { enabled: false },
+                          fontSize: 13.5,
+                          fontFamily: "'JetBrains Mono', ui-monospace, Consolas, monospace",
+                          lineNumbers: 'on',
+                          roundedSelection: true,
+                          scrollBeyondLastLine: false,
+                          automaticLayout: true,
+                          tabSize: 4,
+                          insertSpaces: true,
+                          wordWrap: 'on',
+                          glyphMargin: true,
+                          padding: { top: 12, bottom: 12 },
+                          renderLineHighlight: 'line',
+                          smoothScrolling: true,
+                        }}
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    className="split-handle-h"
+                    role="separator"
+                    aria-orientation="horizontal"
+                    aria-label="Resize code editor and console"
+                    title="Drag to resize"
+                    onPointerDown={startHorizontalResize}
+                  />
+
+                  <EditorDrawer
+                    leftTab={leftTab}
+                    onTabChange={setLeftTab}
+                    output={activeExecution?.output ?? ''}
+                    hasSteps={steps.length > 0}
+                    input={input}
+                    onInputChange={(val) => {
+                      setInput(val);
                       setTestResults([]);
                       setExecutionNotice(null);
                     }}
-                    onMount={(editor) => {
-                      editorRef.current = editor;
+                    testCases={testCases}
+                    testResults={testResults}
+                    maxTestCases={MAX_TEST_CASES}
+                    status={status}
+                    isRunningTests={isRunningTests}
+                    onAddTestCase={() => {
+                      if (testCases.length >= MAX_TEST_CASES) return;
+                      setTestCases((cur) => [...cur, { id: crypto.randomUUID(), input: '', expected: '' }]);
+                      setTestResults([]);
                     }}
-                    options={{
-                      minimap: { enabled: false },
-                      fontSize: 13.5,
-                      fontFamily: "'JetBrains Mono', ui-monospace, Consolas, monospace",
-                      lineNumbers: 'on',
-                      roundedSelection: true,
-                      scrollBeyondLastLine: false,
-                      automaticLayout: true,
-                      tabSize: 4,
-                      insertSpaces: true,
-                      wordWrap: 'on',
-                      glyphMargin: true,
-                      padding: { top: 12, bottom: 12 },
-                      renderLineHighlight: 'line',
-                      smoothScrolling: true,
+                    onUpdateTestCase={(id, field, value) => {
+                      setTestCases((cur) => cur.map((tc) => (tc.id === id ? { ...tc, [field]: value } : tc)));
+                      setTestResults([]);
                     }}
+                    onRemoveTestCase={(id) => {
+                      setTestCases((cur) => cur.filter((tc) => tc.id !== id));
+                      setTestResults([]);
+                    }}
+                    onRunTests={() => void handleRunTests()}
                   />
-                </div>
-              </div>
-
-              <div
-                className="split-handle-h"
-                role="separator"
-                aria-orientation="horizontal"
-                aria-label="Resize code editor and console"
-                title="Drag to resize"
-                onPointerDown={startHorizontalResize}
-              />
-
-              <EditorDrawer
-                leftTab={leftTab}
-                onTabChange={setLeftTab}
-                output={activeExecution?.output ?? ''}
-                hasSteps={steps.length > 0}
-                input={input}
-                onInputChange={(val) => {
-                  setInput(val);
-                  setTestResults([]);
-                  setExecutionNotice(null);
-                }}
-                testCases={testCases}
-                testResults={testResults}
-                maxTestCases={MAX_TEST_CASES}
-                status={status}
-                isRunningTests={isRunningTests}
-                onAddTestCase={() => {
-                  if (testCases.length >= MAX_TEST_CASES) return;
-                  setTestCases((cur) => [...cur, { id: crypto.randomUUID(), input: '', expected: '' }]);
-                  setTestResults([]);
-                }}
-                onUpdateTestCase={(id, field, value) => {
-                  setTestCases((cur) => cur.map((tc) => (tc.id === id ? { ...tc, [field]: value } : tc)));
-                  setTestResults([]);
-                }}
-                onRemoveTestCase={(id) => {
-                  setTestCases((cur) => cur.filter((tc) => tc.id !== id));
-                  setTestResults([]);
-                }}
-                onRunTests={() => void handleRunTests()}
-              />
-            </>
-          )}
-        </section>
-
-        {/* DRAGGABLE VERTICAL RESIZE HANDLE */}
-        <div
-          className="split-handle-v"
-          role="separator"
-          aria-orientation="vertical"
-          aria-label="Resize editor and inspector"
-          title="Drag to resize panes"
-          onPointerDown={startVerticalResize}
-        />
-
-        {/* RIGHT PANE */}
-        <section className="pane pane-right">
-          <div className="right-pane-bar">
-            <div className="right-pane-title">
-              <strong>Inspector</strong>
-              {activeExecution && (
-                <span className="step-context-pill">
-                  Step {activeExecution.step} · L{activeExecution.line}
-                </span>
+                </>
               )}
-              {activeExecution?.operationBadge && (
-                <span className={`step-op-badge badge-${activeExecution.operationBadge.kind}`}>
-                  {activeExecution.operationBadge.label}
-                </span>
-              )}
-            </div>
+            </section>
 
-            <div className="view-segmented" role="group" aria-label="Inspector layout">
-              <button
-                type="button"
-                className={rightView === 'split' ? 'active' : ''}
-                onClick={() => setRightView('split')}
-              >
-                Split
-              </button>
-              <button
-                type="button"
-                className={rightView === 'visuals' ? 'active' : ''}
-                onClick={() => setRightView('visuals')}
-              >
-                Visuals {vizCards.length > 0 && `(${vizCards.length})`}
-              </button>
-              <button
-                type="button"
-                className={rightView === 'variables' ? 'active' : ''}
-                onClick={() => setRightView('variables')}
-              >
-                Vars {activeExecution?.variables.length ? `(${activeExecution.variables.length})` : ''}
-              </button>
-              <button
-                type="button"
-                className={rightView === 'callstack' ? 'active' : ''}
-                onClick={() => setRightView('callstack')}
-              >
-                Stack {callStack.length > 0 ? `(${callStack.length})` : ''}
-              </button>
-            </div>
-          </div>
+            <div
+              className="split-handle-v"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize editor and inspector"
+              title="Drag to resize panes"
+              onPointerDown={startVerticalResize}
+            />
 
-          <div className={`right-pane-content view-${rightView}`}>
-            {(rightView === 'split' || rightView === 'visuals') && (
-              <div className="stage-card">
-                <div className="stage-header">
-                  <div className="stage-title">
-                    <span>Data Structure Animations</span>
-                    {hasVisibleDataStructures && (
-                      <span className="count-pill">{vizCards.length}</span>
-                    )}
-                  </div>
-                  {expandedCardKey && (
-                    <button
-                      type="button"
-                      className="drawer-mini-btn"
-                      onClick={() => setExpandedCardKey(null)}
-                    >
-                      Show all
-                    </button>
+            <section className="pane pane-right">
+              <div className="right-pane-bar">
+                <div className="right-pane-title">
+                  <strong>Inspector</strong>
+                  {activeExecution && (
+                    <span className="step-context-pill">
+                      Step {activeExecution.step} · L{activeExecution.line}
+                    </span>
+                  )}
+                  {activeExecution?.operationBadge && (
+                    <span className={`step-op-badge badge-${activeExecution.operationBadge.kind}`}>
+                      {activeExecution.operationBadge.label}
+                    </span>
                   )}
                 </div>
 
-                <div className="stage-body">
-                  {steps.length === 0 ? (
-                    <div className="stage-empty">
-                      <div className="empty-orb" aria-hidden="true">◈</div>
-                      <h3>Ready to visualize</h3>
-                      <p>
-                        Run code on the left or switch to <strong>Algorithms</strong> mode to
-                        instantly step through Sorting, Searching, Heap, Graph, and Recursion
-                        visualizations.
-                      </p>
-                      <div className="quick-examples">
-                        {CODE_EXAMPLES.filter((e) =>
-                          ['python-bst', 'python-heap', 'python-graph-bfs', 'python-fibonacci'].includes(e.id),
-                        ).map((example) => (
-                          <button
-                            key={example.id}
-                            type="button"
-                            className="quick-example-card"
-                            onClick={() => loadExample(example.id)}
-                          >
-                            <span className="quick-example-lang">{example.category}</span>
-                            <strong>{example.title}</strong>
-                            <small>{example.description}</small>
-                          </button>
-                        ))}
+                <div className="view-segmented" role="group" aria-label="Inspector layout">
+                  <button
+                    type="button"
+                    className={rightView === 'split' ? 'active' : ''}
+                    onClick={() => setRightView('split')}
+                  >
+                    Split
+                  </button>
+                  <button
+                    type="button"
+                    className={rightView === 'visuals' ? 'active' : ''}
+                    onClick={() => setRightView('visuals')}
+                  >
+                    Visuals {vizCards.length > 0 && `(${vizCards.length})`}
+                  </button>
+                  <button
+                    type="button"
+                    className={rightView === 'variables' ? 'active' : ''}
+                    onClick={() => setRightView('variables')}
+                  >
+                    Vars {activeExecution?.variables.length ? `(${activeExecution.variables.length})` : ''}
+                  </button>
+                  <button
+                    type="button"
+                    className={rightView === 'callstack' ? 'active' : ''}
+                    onClick={() => setRightView('callstack')}
+                  >
+                    Stack {callStack.length > 0 ? `(${callStack.length})` : ''}
+                  </button>
+                </div>
+              </div>
+
+              <div className={`right-pane-content view-${rightView}`}>
+                {(rightView === 'split' || rightView === 'visuals') && (
+                  <div className="stage-card">
+                    <div className="stage-header">
+                      <div className="stage-title">
+                        <span>Data Structure Animations</span>
+                        {hasVisibleDataStructures && (
+                          <span className="count-pill">{vizCards.length}</span>
+                        )}
                       </div>
+                      {expandedCardKey && (
+                        <button
+                          type="button"
+                          className="drawer-mini-btn"
+                          onClick={() => setExpandedCardKey(null)}
+                        >
+                          Show all
+                        </button>
+                      )}
                     </div>
-                  ) : !hasVisibleDataStructures ? (
-                    <div className="stage-empty stage-empty-compact">
-                      <div className="empty-orb" aria-hidden="true">◇</div>
-                      <h3>No data structures on this step</h3>
-                      <p>
-                        Step forward or inspect live variables and call stack frames below.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className={`viz-grid${expandedCardKey ? ' viz-grid-single' : ''}`}>
-                      {vizCards
-                        .filter((card) => !expandedCardKey || card.key === expandedCardKey)
-                        .map((card) => {
-                          const isExpanded = expandedCardKey === card.key;
-                          return (
-                            <div
-                              key={card.key}
-                              className={`viz-grid-item${card.wide || isExpanded ? ' viz-grid-wide' : ''}`}
-                            >
-                              {card.element}
-                              {vizCards.length > 1 && (
-                                <button
-                                  type="button"
-                                  className="viz-expand-btn"
-                                  title={isExpanded ? 'Collapse view' : 'Expand visualization'}
-                                  onClick={() => setExpandedCardKey(isExpanded ? null : card.key)}
+
+                    <div className="stage-body">
+                      {status === 'running' && activePage === 'code' ? (
+                        <ExecutionLoader language={language} onStop={() => void stopTrace()} />
+                      ) : steps.length === 0 ? (
+                        <div className="stage-empty">
+                          <div className="empty-orb" aria-hidden="true">◈</div>
+                          <h3>Ready to visualize</h3>
+                          <p>
+                            Run code on the left, explore <strong>Algos</strong> (all sorting
+                            algorithms in Python &amp; Java), or follow the{' '}
+                            <strong>Striver A2Z DSA Map</strong>.
+                          </p>
+                          <div className="quick-examples">
+                            {CODE_EXAMPLES.filter((e) =>
+                              ['python-bst', 'python-heap', 'python-graph-bfs', 'python-fibonacci'].includes(e.id),
+                            ).map((example) => (
+                              <button
+                                key={example.id}
+                                type="button"
+                                className="quick-example-card"
+                                onClick={() => loadExample(example.id)}
+                              >
+                                <span className="quick-example-lang">{example.category}</span>
+                                <strong>{example.title}</strong>
+                                <small>{example.description}</small>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ) : !hasVisibleDataStructures ? (
+                        <div className="stage-empty stage-empty-compact">
+                          <div className="empty-orb" aria-hidden="true">◇</div>
+                          <h3>No data structures on this step</h3>
+                          <p>
+                            Step forward or inspect live variables and call stack frames below.
+                          </p>
+                        </div>
+                      ) : (
+                        <div className={`viz-grid${expandedCardKey ? ' viz-grid-single' : ''}`}>
+                          {vizCards
+                            .filter((card) => !expandedCardKey || card.key === expandedCardKey)
+                            .map((card) => {
+                              const isExpanded = expandedCardKey === card.key;
+                              return (
+                                <div
+                                  key={card.key}
+                                  className={`viz-grid-item${card.wide || isExpanded ? ' viz-grid-wide' : ''}`}
                                 >
-                                  {isExpanded ? '⤡' : '⤢'}
-                                </button>
-                              )}
-                            </div>
-                          );
-                        })}
+                                  {card.element}
+                                  {vizCards.length > 1 && (
+                                    <button
+                                      type="button"
+                                      className="viz-expand-btn"
+                                      title={isExpanded ? 'Collapse view' : 'Expand visualization'}
+                                      onClick={() => setExpandedCardKey(isExpanded ? null : card.key)}
+                                    >
+                                      {isExpanded ? '⤡' : '⤢'}
+                                    </button>
+                                  )}
+                                </div>
+                              );
+                            })}
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
+                  </div>
+                )}
+
+                {(rightView === 'split' || rightView === 'variables') && (
+                  <VariablesPanel
+                    variables={activeExecution?.variables ?? []}
+                    previousVariableMap={previousVariableMap}
+                    hasPreviousStep={previousExecution !== undefined}
+                    hasSteps={steps.length > 0}
+                    currentStep={currentStep}
+                  />
+                )}
+
+                {rightView === 'callstack' && (
+                  <CallStackPanel frames={callStack} hasSteps={steps.length > 0} />
+                )}
               </div>
-            )}
+            </section>
+          </main>
 
-            {(rightView === 'split' || rightView === 'variables') && (
-              <VariablesPanel
-                variables={activeExecution?.variables ?? []}
-                previousVariableMap={previousVariableMap}
-                hasPreviousStep={previousExecution !== undefined}
-                hasSteps={steps.length > 0}
-                currentStep={currentStep}
-              />
-            )}
+          <TimelineBar
+            totalSteps={steps.length}
+            currentStep={currentStep}
+            activeLine={activeExecution?.line}
+            operationBadge={activeExecution?.operationBadge}
+            isPlaying={isPlaying}
+            playbackDelay={playbackDelay}
+            onFirst={() => {
+              setIsPlaying(false);
+              goToStep(0);
+              setStatus('paused');
+            }}
+            onPrevious={() => {
+              setIsPlaying(false);
+              if (currentStep > 0) {
+                previousStep();
+                setStatus('paused');
+              }
+            }}
+            onPlayPause={() => {
+              if (isPlaying) {
+                setIsPlaying(false);
+                setStatus('paused');
+                return;
+              }
+              if (currentStep >= steps.length - 1) goToStep(0);
+              setStatus('paused');
+              setIsPlaying(true);
+            }}
+            onNext={() => {
+              setIsPlaying(false);
+              if (currentStep < steps.length - 1) {
+                nextStep();
+                setStatus(currentStep + 1 === steps.length - 1 ? 'completed' : 'paused');
+              }
+            }}
+            onLast={() => {
+              setIsPlaying(false);
+              goToStep(steps.length - 1);
+              setStatus('completed');
+            }}
+            onScrub={(target) => {
+              setIsPlaying(false);
+              goToStep(target);
+              setStatus(target >= steps.length - 1 ? 'completed' : 'paused');
+            }}
+            onSpeedChange={setPlaybackDelay}
+          />
+        </>
+      )}
 
-            {rightView === 'callstack' && (
-              <CallStackPanel frames={callStack} hasSteps={steps.length > 0} />
-            )}
-          </div>
-        </section>
-      </main>
-
-      <TimelineBar
-        totalSteps={steps.length}
-        currentStep={currentStep}
-        activeLine={activeExecution?.line}
-        operationBadge={activeExecution?.operationBadge}
-        isPlaying={isPlaying}
-        playbackDelay={playbackDelay}
-        onFirst={() => {
-          setIsPlaying(false);
-          goToStep(0);
-          setStatus('paused');
-        }}
-        onPrevious={() => {
-          setIsPlaying(false);
-          if (currentStep > 0) {
-            previousStep();
-            setStatus('paused');
-          }
-        }}
-        onPlayPause={() => {
-          if (isPlaying) {
-            setIsPlaying(false);
-            setStatus('paused');
-            return;
-          }
-          if (currentStep >= steps.length - 1) goToStep(0);
-          setStatus('paused');
-          setIsPlaying(true);
-        }}
-        onNext={() => {
-          setIsPlaying(false);
-          if (currentStep < steps.length - 1) {
-            nextStep();
-            setStatus(currentStep + 1 === steps.length - 1 ? 'completed' : 'paused');
-          }
-        }}
-        onLast={() => {
-          setIsPlaying(false);
-          goToStep(steps.length - 1);
-          setStatus('completed');
-        }}
-        onScrub={(target) => {
-          setIsPlaying(false);
-          goToStep(target);
-          setStatus(target >= steps.length - 1 ? 'completed' : 'paused');
-        }}
-        onSpeedChange={setPlaybackDelay}
-      />
     </div>
   );
 }

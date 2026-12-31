@@ -32,10 +32,14 @@ export async function requestTrace(
   language: SupportedLanguage,
   input: string,
   executionId: string,
+  token: string,
 ): Promise<{ response: Response; payload: TraceResponse }> {
   const response = await fetch(`${API_BASE_URL}/api/trace`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
     body: JSON.stringify({
       executionId,
       code,
@@ -51,11 +55,16 @@ async function requestTraceStream(
   language: SupportedLanguage,
   input: string,
   executionId: string,
+  token: string,
   onProgress?: (eventsSoFar: TraceEvent[]) => void,
 ): Promise<TraceResponse> {
   const response = await fetch(`${API_BASE_URL}/api/trace/stream`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'text/event-stream',
+      Authorization: `Bearer ${token}`,
+    },
     body: JSON.stringify({
       executionId,
       code,
@@ -109,6 +118,7 @@ async function requestTraceStream(
 }
 
 interface UseTraceRunnerOptions {
+  token: string;
   setSteps: (steps: ExecutionStep[]) => void;
   setStatus: (status: ExecutionStatus) => void;
   setAnalysisMode: (mode: 'runtime' | 'estimated' | '') => void;
@@ -118,6 +128,7 @@ interface UseTraceRunnerOptions {
 }
 
 export function useTraceRunner({
+  token,
   setSteps,
   setStatus,
   setAnalysisMode,
@@ -203,13 +214,20 @@ export function useTraceRunner({
       try {
         let payload: TraceResponse;
         try {
-          payload = await requestTraceStream(code, language, input, executionId, (events) => {
-            if (runGeneration.current !== generation) return;
-            const partialSteps = convertTraceEvents(events, code, language.toLowerCase(), 'runtime');
-            if (partialSteps.length > 0) setSteps(partialSteps);
-          });
+          payload = await requestTraceStream(
+            code,
+            language,
+            input,
+            executionId,
+            token,
+            (events) => {
+              if (runGeneration.current !== generation) return;
+              const partialSteps = convertTraceEvents(events, code, language.toLowerCase(), 'runtime');
+              if (partialSteps.length > 0) setSteps(partialSteps);
+            },
+          );
         } catch {
-          const fallback = await requestTrace(code, language, input, executionId);
+          const fallback = await requestTrace(code, language, input, executionId, token);
           if (!fallback.response.ok) {
             throw new Error(fallback.payload.error ?? 'Failed to trace code');
           }
@@ -269,7 +287,7 @@ export function useTraceRunner({
         }
       }
     },
-    [onAfterRun, setAnalysisMode, setErrorLine, setExecutionNotice, setStatus, setSteps],
+    [onAfterRun, setAnalysisMode, setErrorLine, setExecutionNotice, setStatus, setSteps, token],
   );
 
   const stopTrace = useCallback(async () => {
@@ -279,7 +297,10 @@ export function useTraceRunner({
     try {
       const response = await fetch(
         `${API_BASE_URL}/api/trace/${encodeURIComponent(activeTraceId)}/stop`,
-        { method: 'POST' },
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        },
       );
       if (!response.ok) {
         const payload = (await response.json()) as { error?: string };
@@ -297,7 +318,7 @@ export function useTraceRunner({
         message: error instanceof Error ? error.message : 'Could not cancel execution.',
       });
     }
-  }, [activeTraceId, setExecutionNotice]);
+  }, [activeTraceId, setExecutionNotice, token]);
 
   const cancelPending = useCallback(() => {
     runGeneration.current += 1;

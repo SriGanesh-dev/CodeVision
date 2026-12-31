@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
 import { once } from "node:events";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test, { after, before } from "node:test";
+import type { Express } from "express";
 
-import app from "./app.js";
 import {
   MAX_REQUEST_BODY_BYTES,
   MAX_SOURCE_CODE_LENGTH,
@@ -10,9 +13,16 @@ import {
 } from "./execution/executionLimits.js";
 
 let origin = "";
-let server: ReturnType<typeof app.listen>;
+let app: Express;
+let server: ReturnType<Express["listen"]>;
+let testDataDirectory = "";
+let previousDataDirectory: string | undefined;
 
 before(async () => {
+  previousDataDirectory = process.env.CODEVISION_DATA_DIR;
+  testDataDirectory = await mkdtemp(path.join(tmpdir(), "codevision-auth-test-"));
+  process.env.CODEVISION_DATA_DIR = testDataDirectory;
+  app = (await import("./app.js")).default;
   server = app.listen(0);
   await once(server, "listening");
   const address = server.address();
@@ -24,6 +34,12 @@ after(async () => {
   await new Promise<void>((resolve, reject) => {
     server.close((error) => (error ? reject(error) : resolve()));
   });
+  if (previousDataDirectory === undefined) {
+    delete process.env.CODEVISION_DATA_DIR;
+  } else {
+    process.env.CODEVISION_DATA_DIR = previousDataDirectory;
+  }
+  await rm(testDataDirectory, { recursive: true, force: true });
 });
 
 async function postJson(path: string, body: unknown): Promise<Response> {
@@ -33,6 +49,53 @@ async function postJson(path: string, body: unknown): Promise<Response> {
     body: JSON.stringify(body),
   });
 }
+
+test("auth routes register, sign in, and return the current user", async () => {
+  const credentials = {
+    name: "Test User",
+    email: "auth-route-test@example.test",
+    password: "test-password-123",
+  };
+  const registerResponse = await postJson("/api/auth/register", credentials);
+  assert.equal(registerResponse.status, 201);
+  const registered = (await registerResponse.json()) as {
+    token: string;
+    user: { id: string; name: string; email: string };
+  };
+  assert.ok(registered.token);
+  assert.equal(registered.user.name, credentials.name);
+  assert.equal(registered.user.email, credentials.email);
+
+  const loginResponse = await postJson("/api/auth/login", {
+    email: credentials.email,
+    password: credentials.password,
+  });
+  assert.equal(loginResponse.status, 200);
+  const loggedIn = (await loginResponse.json()) as { token: string };
+  assert.ok(loggedIn.token);
+
+  const meResponse = await fetch(`${origin}/api/auth/me`, {
+    headers: { Authorization: `Bearer ${loggedIn.token}` },
+  });
+  assert.equal(meResponse.status, 200);
+  assert.deepEqual((await meResponse.json()).user, registered.user);
+});
+
+test("auth routes return JSON validation and duplicate-account errors", async () => {
+  const invalidResponse = await postJson("/api/auth/register", {});
+  assert.equal(invalidResponse.status, 400);
+  assert.match((await invalidResponse.json()).error, /Display name/);
+
+  const credentials = {
+    name: "Test User",
+    email: "duplicate-test@example.test",
+    password: "test-password-123",
+  };
+  assert.equal((await postJson("/api/auth/register", credentials)).status, 201);
+  const duplicateResponse = await postJson("/api/auth/register", credentials);
+  assert.equal(duplicateResponse.status, 409);
+  assert.match((await duplicateResponse.json()).error, /already exists/);
+});
 
 test("trace rejects source longer than the shared limit", async () => {
   const response = await postJson("/api/trace", {

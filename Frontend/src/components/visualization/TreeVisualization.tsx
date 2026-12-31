@@ -1,4 +1,6 @@
 import { useMemo, useRef, useState } from 'react';
+import { Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { toast } from 'sonner';
 import type {
   StepOperationBadge,
   StructureValue,
@@ -26,6 +28,7 @@ interface PositionedNode {
   isOnActivePath: boolean;
   path: string;
   childrenCount: number;
+  animState?: 'added' | 'replaced';
 }
 
 interface PositionedEdge {
@@ -45,10 +48,80 @@ const NODE_RADIUS = 20;
 const PADDING_X = 44;
 const PADDING_Y = 40;
 
+function cloneTree(node: TreeNodeSnapshot | null): TreeNodeSnapshot | null {
+  if (!node) return null;
+  return { ...node, children: node.children.map((c) => cloneTree(c)!).filter(Boolean) };
+}
+
+function insertBst(node: TreeNodeSnapshot | null, val: number): TreeNodeSnapshot {
+  if (!node || node.value === null) {
+    return { id: `bst-${val}-${Math.random().toString(36).slice(2, 6)}`, value: val, children: [] };
+  }
+  const cur = Number(node.value);
+  if (val === cur) return node;
+  const left = node.children[0] ?? null;
+  const right = node.children[1] ?? null;
+  if (val < cur) {
+    const nextLeft = insertBst(left, val);
+    return { ...node, children: right ? [nextLeft, right] : [nextLeft] };
+  }
+  const nextRight = insertBst(right, val);
+  return {
+    ...node,
+    children: left
+      ? [left, nextRight]
+      : [{ id: `empty-${node.id}`, value: null, children: [] }, nextRight],
+  };
+}
+
+function deleteBst(node: TreeNodeSnapshot | null, val: number): TreeNodeSnapshot | null {
+  if (!node || node.value === null) return node;
+  if (Number(node.value) === val) {
+    const realChildren = node.children.filter((c) => c.value !== null);
+    if (realChildren.length === 0) return null;
+    if (realChildren.length === 1) return realChildren[0];
+    let succ = realChildren[1];
+    while (succ.children[0] && succ.children[0].value !== null) {
+      succ = succ.children[0];
+    }
+    const nextRight = deleteBst(realChildren[1], Number(succ.value));
+    return {
+      ...node,
+      value: succ.value,
+      children: nextRight ? [realChildren[0], nextRight] : [realChildren[0]],
+    };
+  }
+  return {
+    ...node,
+    children: node.children
+      .map((c) => deleteBst(c, val))
+      .filter((c): c is TreeNodeSnapshot => c !== null),
+  };
+}
+
+function replaceInTree(
+  node: TreeNodeSnapshot | null,
+  oldVal: number,
+  newVal: number,
+): { tree: TreeNodeSnapshot | null; replacedId: string | null } {
+  if (!node) return { tree: null, replacedId: null };
+  if (node.value !== null && Number(node.value) === oldVal) {
+    return { tree: { ...node, value: newVal }, replacedId: node.id };
+  }
+  let replacedId: string | null = null;
+  const children = node.children.map((c) => {
+    const res = replaceInTree(c, oldVal, newVal);
+    if (res.replacedId) replacedId = res.replacedId;
+    return res.tree!;
+  });
+  return { tree: { ...node, children }, replacedId };
+}
+
 function layoutTree(
   root: TreeNodeSnapshot,
   activeValue: StructureValue | undefined,
   isTrie: boolean,
+  animTarget: { value: StructureValue; kind: 'added' | 'replaced' } | null,
 ) {
   let nextLeafX = 0;
   let maxDepth = 0;
@@ -67,6 +140,8 @@ function layoutTree(
       (isTrie && typeof activeValue === 'string'
         ? currentPath === activeValue
         : Object.is(node.value, activeValue));
+    const animState =
+      animTarget && Object.is(node.value, animTarget.value) ? animTarget.kind : undefined;
 
     const y = PADDING_Y + depth * LEVEL_V_GAP;
     let x: number;
@@ -108,6 +183,7 @@ function layoutTree(
       isOnActivePath,
       path: currentPath,
       childrenCount: node.children.length,
+      animState,
     });
 
     return { x, y, hasActive: isOnActivePath };
@@ -142,34 +218,29 @@ function computeTraversals(root: TreeNodeSnapshot) {
   const inorder: string[] = [];
   const postorder: string[] = [];
   const level: string[] = [];
-
   const val = (n: TreeNodeSnapshot) => (n.value === null ? '∅' : String(n.value));
-
-  function walkPre(n: TreeNodeSnapshot) {
+  const walkPre = (n: TreeNodeSnapshot) => {
     preorder.push(val(n));
     for (const c of n.children) walkPre(c);
-  }
-  function walkIn(n: TreeNodeSnapshot) {
+  };
+  const walkIn = (n: TreeNodeSnapshot) => {
     if (n.children.length > 0) walkIn(n.children[0]);
     inorder.push(val(n));
     for (let i = 1; i < n.children.length; i++) walkIn(n.children[i]);
-  }
-  function walkPost(n: TreeNodeSnapshot) {
+  };
+  const walkPost = (n: TreeNodeSnapshot) => {
     for (const c of n.children) walkPost(c);
     postorder.push(val(n));
-  }
-
+  };
   const q: TreeNodeSnapshot[] = [root];
   while (q.length > 0) {
     const cur = q.shift()!;
     level.push(val(cur));
     for (const c of cur.children) q.push(c);
   }
-
   walkPre(root);
   walkIn(root);
   walkPost(root);
-
   return { inorder, preorder, postorder, level };
 }
 
@@ -188,6 +259,14 @@ function TreeVisualization({
   activeValue,
   badge,
 }: TreeVisualizationProps) {
+  const [overrideState, setOverrideState] = useState<{
+    sourceRoot: TreeNodeSnapshot | null;
+    root: TreeNodeSnapshot | null;
+    badge?: StepOperationBadge;
+    animTarget: { value: StructureValue; kind: 'added' | 'replaced' } | null;
+  } | null>(null);
+  const [valInput, setValInput] = useState('');
+  const [repInput, setRepInput] = useState('');
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
@@ -195,32 +274,87 @@ function TreeVisualization({
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [traversal, setTraversal] = useState<TraversalOrder>('inorder');
 
-  const label =
-    variant === 'binary-search-tree'
-      ? 'BST'
-      : variant === 'trie'
-        ? 'Trie'
-        : 'Tree';
+  const isOverrideActive = overrideState !== null && overrideState.sourceRoot === root;
+  const localRoot = isOverrideActive ? overrideState.root : root;
+  const inlineBadge = isOverrideActive ? overrideState.badge : undefined;
+  const animTarget = isOverrideActive ? overrideState.animTarget : null;
+
+  const label = variant === 'binary-search-tree' ? 'BST' : variant === 'trie' ? 'Trie' : 'Tree';
+  const displayBadge = inlineBadge ?? badge;
+  const effectiveActive = animTarget?.value ?? activeValue;
 
   const layout = useMemo(
-    () => (root ? layoutTree(root, activeValue, variant === 'trie') : null),
-    [root, activeValue, variant],
+    () => (localRoot ? layoutTree(localRoot, effectiveActive, variant === 'trie', animTarget) : null),
+    [localRoot, effectiveActive, variant, animTarget],
   );
-
   const traversals = useMemo(
-    () => (root && variant !== 'trie' ? computeTraversals(root) : null),
-    [root, variant],
+    () => (localRoot && variant !== 'trie' ? computeTraversals(localRoot) : null),
+    [localRoot, variant],
   );
-
   const hoveredNode = layout?.nodes.find((n) => n.id === hoveredId) ?? null;
 
+  const handleAdd = () => {
+    const num = Number(valInput.trim());
+    if (!Number.isFinite(num)) {
+      toast.warning('Enter a numeric value to add.');
+      return;
+    }
+    const next = insertBst(cloneTree(localRoot), num);
+    setOverrideState({
+      sourceRoot: root,
+      root: next,
+      badge: { kind: 'insert', label: `+ add ${num}` },
+      animTarget: { value: num, kind: 'added' },
+    });
+    setValInput('');
+    toast.success(`Added node ${num}`, { duration: 1500 });
+  };
+
+  const handleDelete = () => {
+    const num = Number(valInput.trim());
+    if (!Number.isFinite(num)) {
+      toast.warning('Enter a numeric value to delete.');
+      return;
+    }
+    setOverrideState({
+      sourceRoot: root,
+      root: deleteBst(cloneTree(localRoot), num),
+      badge: { kind: 'pop', label: `− del ${num}` },
+      animTarget: null,
+    });
+    setValInput('');
+    toast.info(`Deleted node ${num}`, { duration: 1500 });
+  };
+
+  const handleReplace = () => {
+    const oldVal = Number(valInput.trim());
+    const newVal = Number(repInput.trim());
+    if (!Number.isFinite(oldVal) || !Number.isFinite(newVal)) {
+      toast.warning('Enter node and replacement values.');
+      return;
+    }
+    const res = replaceInTree(cloneTree(localRoot), oldVal, newVal);
+    if (!res.replacedId) {
+      toast.error(`Node ${oldVal} not found.`);
+      return;
+    }
+    setOverrideState({
+      sourceRoot: root,
+      root: res.tree,
+      badge: { kind: 'update', label: `↻ ${oldVal}→${newVal}` },
+      animTarget: { value: newVal, kind: 'replaced' },
+    });
+    setValInput('');
+    setRepInput('');
+    toast.success(`Replaced ${oldVal} → ${newVal}`, { duration: 1500 });
+  };
+
   const onPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if ((e.target as HTMLElement).closest('button')) return;
+    if ((e.target as HTMLElement).closest('button, input')) return;
     setIsDragging(true);
     dragStart.current = { x: e.clientX, y: e.clientY, px: pan.x, py: pan.y };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
-
   const onPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!dragStart.current) return;
     setPan({
@@ -228,15 +362,9 @@ function TreeVisualization({
       y: dragStart.current.py + (e.clientY - dragStart.current.y),
     });
   };
-
   const onPointerUp = () => {
     setIsDragging(false);
     dragStart.current = null;
-  };
-
-  const resetView = () => {
-    setZoom(1);
-    setPan({ x: 0, y: 0 });
   };
 
   return (
@@ -248,39 +376,50 @@ function TreeVisualization({
           <span className={`viz-mode-badge ${estimated ? 'viz-mode-estimated' : 'viz-mode-runtime'}`}>
             {estimated ? 'Est' : 'Live'}
           </span>
-          {badge && (
-            <span className={`step-op-badge badge-${badge.kind}`}>{badge.label}</span>
+          {displayBadge && (
+            <span className={`step-op-badge badge-${displayBadge.kind}`}>{displayBadge.label}</span>
           )}
         </div>
         <div className="viz-card-meta">
+          {layout && <span className="viz-count">{layout.nodeCount}n · h={layout.maxDepth}</span>}
           {layout && (
-            <span className="viz-count">
-              {layout.nodeCount}n · h={layout.maxDepth}
-            </span>
-          )}
-          {layout && (
-            <div className="viz-zoom-controls" aria-label="Zoom and pan controls">
-              <button
-                type="button"
-                title="Zoom out"
-                onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}
-              >
-                −
-              </button>
-              <button type="button" title="Reset pan and zoom" onClick={resetView}>
-                {Math.round(zoom * 100)}%
-              </button>
-              <button
-                type="button"
-                title="Zoom in"
-                onClick={() => setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}
-              >
-                +
-              </button>
+            <div className="viz-zoom-controls">
+              <button type="button" onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.15).toFixed(2))))}>−</button>
+              <button type="button" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}>{Math.round(zoom * 100)}%</button>
+              <button type="button" onClick={() => setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}>+</button>
             </div>
           )}
         </div>
       </div>
+
+      {/* Inline Add / Delete / Replace toolbar right inside the visualization */}
+      {variant !== 'trie' && (
+        <div className="inline-mutate-bar">
+          <input
+            type="text"
+            aria-label="Tree node value"
+            placeholder="Node"
+            value={valInput}
+            onChange={(e) => setValInput(e.target.value)}
+          />
+          <button type="button" className="btn-mutate add" onClick={handleAdd} title="Add node">
+            <Plus size={12} /> Add
+          </button>
+          <button type="button" className="btn-mutate del" onClick={handleDelete} title="Delete node">
+            <Trash2 size={12} /> Del
+          </button>
+          <input
+            type="text"
+            aria-label="Replacement value"
+            placeholder="New"
+            value={repInput}
+            onChange={(e) => setRepInput(e.target.value)}
+          />
+          <button type="button" className="btn-mutate rep" onClick={handleReplace} title="Replace node">
+            <RefreshCw size={11} /> Replace
+          </button>
+        </div>
+      )}
 
       {layout ? (
         <>
@@ -288,7 +427,6 @@ function TreeVisualization({
             className={`viz-svg-stage viz-pannable${isDragging ? ' is-dragging' : ''}`}
             role="img"
             aria-label={`${label} visualization for ${variableName}`}
-            title="Drag to pan canvas"
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
@@ -306,72 +444,59 @@ function TreeVisualization({
             >
               {layout.edges.map((edge) => {
                 const midY = (edge.y1 + edge.y2) / 2;
-                const d = `M ${edge.x1} ${edge.y1} C ${edge.x1} ${midY}, ${edge.x2} ${midY}, ${edge.x2} ${edge.y2}`;
                 return (
                   <path
                     key={edge.id}
-                    d={d}
+                    d={`M ${edge.x1} ${edge.y1} C ${edge.x1} ${midY}, ${edge.x2} ${midY}, ${edge.x2} ${edge.y2}`}
                     className={`svg-edge${edge.isActive ? ' svg-edge-active' : ''}`}
                   />
                 );
               })}
 
-              {layout.nodes.map((node) => {
-                const isRoot = node.depth === 0;
-                const isHovered = hoveredId === node.id;
-                return (
-                  <g
-                    key={node.id}
-                    className={`svg-node-group${node.isActive ? ' svg-node-group-active' : ''}`}
-                    transform={`translate(${node.x}, ${node.y})`}
-                    onMouseEnter={() => setHoveredId(node.id)}
-                    onMouseLeave={() => setHoveredId(null)}
-                  >
-                    {node.isActive && <circle r={NODE_RADIUS + 6} className="svg-pulse-ring" />}
+              {layout.nodes.map((node) => (
+                <g
+                  key={node.id}
+                  className={`svg-node-group${node.animState ? ` node-anim-${node.animState}` : ''}`}
+                  transform={`translate(${node.x}, ${node.y})`}
+                  onMouseEnter={() => setHoveredId(node.id)}
+                  onMouseLeave={() => setHoveredId(null)}
+                >
+                  {(node.isActive || node.animState) && (
                     <circle
-                      r={NODE_RADIUS}
-                      className={[
-                        'svg-tree-node',
-                        isRoot ? 'svg-tree-node-root' : '',
-                        node.terminal ? 'svg-tree-node-terminal' : '',
-                        node.isActive ? 'svg-node-active' : '',
-                        isHovered && !node.isActive ? 'svg-node-hovered' : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' ')}
-                      aria-current={node.isActive ? 'true' : undefined}
+                      r={NODE_RADIUS + 6}
+                      className={`svg-pulse-ring${node.animState === 'added' ? ' ring-add' : node.animState === 'replaced' ? ' ring-rep' : ''}`}
                     />
-                    <text
-                      y={4}
-                      className={`svg-node-text${node.isActive ? ' svg-node-text-active' : ''}`}
-                    >
-                      {formatNodeLabel(node.value)}
-                    </text>
-                    {node.terminal && (
-                      <g transform={`translate(0, ${NODE_RADIUS + 1})`}>
-                        <rect x={-14} y={-5} width={28} height={11} rx={4} className="svg-end-pill" />
-                        <text y={3} className="svg-end-pill-text">
-                          END
-                        </text>
-                      </g>
-                    )}
-                  </g>
-                );
-              })}
+                  )}
+                  <circle
+                    r={NODE_RADIUS}
+                    className={[
+                      'svg-tree-node',
+                      node.depth === 0 ? 'svg-tree-node-root' : '',
+                      node.terminal ? 'svg-tree-node-terminal' : '',
+                      node.isActive ? 'svg-node-active' : '',
+                      hoveredId === node.id && !node.isActive ? 'svg-node-hovered' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
+                  />
+                  <text y={4} className={`svg-node-text${node.isActive ? ' svg-node-text-active' : ''}`}>
+                    {formatNodeLabel(node.value)}
+                  </text>
+                  {node.terminal && (
+                    <g transform={`translate(0, ${NODE_RADIUS + 1})`}>
+                      <rect x={-14} y={-5} width={28} height={11} rx={4} className="svg-end-pill" />
+                      <text y={3} className="svg-end-pill-text">END</text>
+                    </g>
+                  )}
+                </g>
+              ))}
             </svg>
           </div>
 
           {traversals && (
             <div className="tree-traversal-bar">
-              <div className="traversal-tabs" role="tablist" aria-label="Tree traversal order">
-                {(
-                  [
-                    ['inorder', 'In'],
-                    ['preorder', 'Pre'],
-                    ['postorder', 'Post'],
-                    ['level', 'Level'],
-                  ] as const
-                ).map(([key, short]) => (
+              <div className="traversal-tabs" role="tablist">
+                {([['inorder', 'In'], ['preorder', 'Pre'], ['postorder', 'Post'], ['level', 'Level']] as const).map(([key, short]) => (
                   <button
                     key={key}
                     type="button"
@@ -384,21 +509,19 @@ function TreeVisualization({
                   </button>
                 ))}
               </div>
-              <div className="traversal-seq">
-                {traversals[traversal].join(' → ')}
-              </div>
+              <div className="traversal-seq">{traversals[traversal].join(' → ')}</div>
             </div>
           )}
         </>
       ) : (
-        <div className="viz-empty-inline">{label} is empty.</div>
+        <div className="viz-empty-inline">{label} is empty — add a node above.</div>
       )}
 
       <div className="viz-card-footer">
         <span className="viz-op-text">
           {hoveredNode
-            ? `${variant === 'trie' ? `Prefix "${hoveredNode.path}"` : `Node ${String(hoveredNode.value)}`} · depth ${hoveredNode.depth} · ${hoveredNode.childrenCount} child${hoveredNode.childrenCount === 1 ? '' : 'ren'}`
-            : operation || 'Drag canvas to pan · hover node to inspect'}
+            ? `Node ${String(hoveredNode.value)} · depth ${hoveredNode.depth} · ${hoveredNode.childrenCount} child${hoveredNode.childrenCount === 1 ? '' : 'ren'}`
+            : operation || 'Use Add / Del / Replace above to animate changes'}
         </span>
       </div>
     </section>

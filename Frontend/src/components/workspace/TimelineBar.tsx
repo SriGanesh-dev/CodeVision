@@ -1,3 +1,11 @@
+import {
+  ChevronLeft,
+  ChevronRight,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+} from 'lucide-react';
 import type { StepOperationBadge } from '../../types/execution';
 
 interface TimelineBarProps {
@@ -42,7 +50,7 @@ export default function TimelineBar({
           aria-label="Go to first step"
           title="First step (Home)"
         >
-          ⏮
+          <SkipBack size={14} />
         </button>
         <button
           type="button"
@@ -52,7 +60,7 @@ export default function TimelineBar({
           aria-label="Previous step"
           title="Previous step (←)"
         >
-          ◀
+          <ChevronLeft size={15} />
         </button>
         <button
           type="button"
@@ -62,7 +70,15 @@ export default function TimelineBar({
           aria-label={isPlaying ? 'Pause trace playback' : 'Play trace'}
           title="Play / Pause (Space)"
         >
-          {isPlaying ? '⏸ Pause' : '▶ Play'}
+          {isPlaying ? (
+            <>
+              <Pause size={13} /> Pause
+            </>
+          ) : (
+            <>
+              <Play size={13} /> Play
+            </>
+          )}
         </button>
         <button
           type="button"
@@ -72,7 +88,7 @@ export default function TimelineBar({
           aria-label="Next step"
           title="Next step (→)"
         >
-          ▶
+          <ChevronRight size={15} />
         </button>
         <button
           type="button"
@@ -82,7 +98,7 @@ export default function TimelineBar({
           aria-label="Go to last step"
           title="Last step (End)"
         >
-          ⏭
+          <SkipForward size={14} />
         </button>
       </div>
 

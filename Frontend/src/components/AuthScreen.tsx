@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { toast } from 'sonner';
 import './AuthScreen.css';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '');
@@ -59,6 +60,11 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           }),
         },
       );
+      if (!response.headers.get('content-type')?.includes('json')) {
+        throw new Error(
+          'The server returned an unexpected response. Check that the backend is running and the API URL is correct.',
+        );
+      }
       const payload = (await response.json()) as {
         token?: string;
         user?: AuthUser;
@@ -69,7 +75,9 @@ export default function AuthScreen({ onAuthenticated }: AuthScreenProps) {
       }
       onAuthenticated(payload.token, payload.user);
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : 'Authentication failed.');
+      const msg = submitError instanceof Error ? submitError.message : 'Authentication failed.';
+      setError(msg);
+      toast.error(msg);
     } finally {
       setSubmitting(false);
     }
